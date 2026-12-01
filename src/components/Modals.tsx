@@ -26,17 +26,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       aria-modal="true"
       aria-label="Paused"
     >
-      <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl text-center">
+      <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-700 p-5 sm:p-6 shadow-2xl text-center">
         <div className="text-xs font-mono uppercase tracking-widest text-amber-400">
           Stage {stageNumber} · {biomeName}
         </div>
         <h2 className="mt-1 font-display font-extrabold text-2xl text-white">Paused</h2>
 
-        <div className="mt-6 flex flex-col gap-2.5">
+        <div className="mt-5 sm:mt-6 flex flex-col gap-2.5">
           <button
             type="button"
             onClick={onResume}
-            className="flex items-center justify-center gap-2 w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-base cursor-pointer"
+            className="flex items-center justify-center gap-2 w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-base cursor-pointer min-h-[44px]"
           >
             <Play className="w-4 h-4 fill-current" />
             <span>Resume</span>
@@ -45,7 +45,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onRestart}
-            className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm cursor-pointer"
+            className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm cursor-pointer min-h-[44px]"
           >
             <RotateCcw className="w-4 h-4" />
             <span>Restart Stage</span>
@@ -54,7 +54,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onOpenStages}
-            className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm cursor-pointer"
+            className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-sm cursor-pointer min-h-[44px]"
           >
             <Grid3X3 className="w-4 h-4 text-amber-400" />
             <span>Stages 1–500</span>
@@ -63,7 +63,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onQuitToTitle}
-            className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-sm cursor-pointer"
+            className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-sm cursor-pointer min-h-[44px]"
           >
             <Home className="w-4 h-4" />
             <span>Title Screen</span>
@@ -104,7 +104,7 @@ export const StageClearModal: React.FC<StageClearModalProps> = ({
       aria-modal="true"
       aria-label="Stage Cleared"
     >
-      <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-emerald-500/40 p-6 shadow-2xl text-center">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-slate-900 border border-emerald-500/40 p-5 sm:p-6 shadow-2xl text-center">
         <div className="text-xs font-mono uppercase tracking-widest text-emerald-400">
           Stage {stageNumber} Cleared
         </div>

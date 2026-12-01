@@ -1,6 +1,8 @@
 {
-  "name": "Devil's Leap — 500-Stage Troll Platformer",
+  "name": "Devil's Leap ",
   "description": "A 500-stage 2.5D troll platformer with procedural trap chunks, 5 dynamic biomes, expressive physics, Web Audio synthesis, and H5 ad hooks.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

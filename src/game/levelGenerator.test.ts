@@ -82,3 +82,19 @@ test('hurdles and hazard density scale progressively stage by stage', () => {
   assert.ok(b3 < b4, `Expected 61-180 (${b3}) < 181-340 (${b4})`);
   assert.ok(b4 < b5, `Expected 181-340 (${b4}) < 341-500 (${b5})`);
 });
+
+test('computeViewportLayout adapts cleanly to portrait, landscape mobile, and desktop', async () => {
+  const { computeViewportLayout } = await import('./renderer');
+  const portrait = computeViewportLayout(390, 844);
+  assert.ok(portrait.visibleWorldW >= 500 && portrait.visibleWorldW <= 540);
+  assert.ok(portrait.scale >= 0.7);
+  assert.equal(portrait.offsetX, 0);
+
+  const landscapeMobile = computeViewportLayout(844, 390);
+  assert.equal(landscapeMobile.visibleWorldW, 960);
+  assert.ok(landscapeMobile.scale > 0.7);
+
+  const desktop = computeViewportLayout(1440, 900);
+  assert.equal(desktop.scale, 1.5);
+  assert.equal(desktop.visibleWorldW, 960);
+});

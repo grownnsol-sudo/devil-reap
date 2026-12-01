@@ -7,7 +7,7 @@ import {
   VIEW_WIDTH,
   VIRTUAL_HEIGHT,
 } from './levelGenerator';
-import { GameRenderer, ParticlePool, PlayerRenderState } from './renderer';
+import { computeViewportLayout, GameRenderer, ParticlePool, PlayerRenderState } from './renderer';
 import { GameState, GoalDoor, HudSnapshot, StageData } from './types';
 
 export interface EngineCallbacks {
@@ -244,7 +244,8 @@ export class GameEngine {
 
     // Title screen: lively camera pan & ambient motion
     if (this.gameState === 'title') {
-      const maxPan = Math.max(0, this.stage.worldWidth - VIEW_WIDTH);
+      const { visibleWorldW } = computeViewportLayout(this.cssW, this.cssH);
+      const maxPan = Math.max(0, this.stage.worldWidth - visibleWorldW);
       this.cameraX = maxPan > 0 ? (Math.sin(this.timeSec * 0.35) * 0.5 + 0.5) * maxPan : 0;
       this.updateScarf(dt);
       this.updateBlink(dt);
@@ -705,8 +706,12 @@ export class GameEngine {
   }
 
   private updateCamera(dt: number): void {
-    const maxCam = Math.max(0, this.stage.worldWidth - VIEW_WIDTH);
-    const targetCam = Math.max(0, Math.min(maxCam, this.px + PLAYER_W * 0.5 - VIEW_WIDTH * 0.38));
+    const { visibleWorldW } = computeViewportLayout(this.cssW, this.cssH);
+    const maxCam = Math.max(0, this.stage.worldWidth - visibleWorldW);
+    const targetCam = Math.max(
+      0,
+      Math.min(maxCam, this.px + PLAYER_W * 0.5 - visibleWorldW * 0.36)
+    );
     const smooth = 1 - Math.exp(-9 * dt);
     this.cameraX += (targetCam - this.cameraX) * smooth;
   }

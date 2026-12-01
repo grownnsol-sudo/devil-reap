@@ -131,6 +131,50 @@ interface AmbientMote {
   alpha: number;
 }
 
+export interface ViewportLayout {
+  scale: number;
+  renderW: number;
+  renderH: number;
+  visibleWorldW: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export function computeViewportLayout(canvasW: number, canvasH: number): ViewportLayout {
+  const safeW = Math.max(1, canvasW);
+  const safeH = Math.max(1, canvasH);
+  const aspect = safeW / safeH;
+
+  if (aspect < 1.25) {
+    // Portrait / narrow mobile & tablet: zoom comfortably so player & traps stay large and legible
+    const targetWorldW = Math.min(VIEW_WIDTH, Math.max(520, safeW * 0.88));
+    const scale = Math.min(safeW / targetWorldW, safeH / VIRTUAL_HEIGHT);
+    const renderW = safeW / scale;
+    const renderH = safeH / scale;
+    const offsetY = Math.max(0, (renderH - VIRTUAL_HEIGHT) * 0.5);
+    return {
+      scale,
+      renderW,
+      renderH,
+      visibleWorldW: Math.min(VIEW_WIDTH, renderW),
+      offsetX: 0,
+      offsetY,
+    };
+  }
+
+  const scale = Math.min(safeW / VIEW_WIDTH, safeH / VIRTUAL_HEIGHT);
+  const renderW = safeW / scale;
+  const renderH = safeH / scale;
+  return {
+    scale,
+    renderW,
+    renderH,
+    visibleWorldW: VIEW_WIDTH,
+    offsetX: Math.max(0, (renderW - VIEW_WIDTH) * 0.5),
+    offsetY: Math.max(0, (renderH - VIRTUAL_HEIGHT) * 0.5),
+  };
+}
+
 export class GameRenderer {
   private motes: AmbientMote[] = [];
   private lastBiome: BiomeId | null = null;
@@ -175,12 +219,8 @@ export class GameRenderer {
       this.initMotes(stage.biome.id);
     }
 
-    // Responsive uniform scale preserving 16:9 world readability
-    const scale = Math.min(canvasW / VIEW_WIDTH, canvasH / VIRTUAL_HEIGHT);
-    const renderW = canvasW / scale;
-    const renderH = canvasH / scale;
-    const offsetY = (renderH - VIRTUAL_HEIGHT) * 0.5;
-    const offsetX = Math.max(0, (renderW - VIEW_WIDTH) * 0.5);
+    const { scale, renderW, renderH, offsetX, offsetY } = computeViewportLayout(canvasW, canvasH);
+    const groundSkirtBottom = renderH - offsetY + 40;
 
     ctx.save();
     ctx.scale(scale, scale);
@@ -208,7 +248,7 @@ export class GameRenderer {
     // Platforms (2.5D extruded)
     for (const plat of stage.platforms) {
       if (plat.fallen && plat.y > VIRTUAL_HEIGHT + 160) continue;
-      this.drawPlatform25D(ctx, plat, stage, timeSec, trapRadarActive);
+      this.drawPlatform25D(ctx, plat, stage, timeSec, trapRadarActive, groundSkirtBottom);
     }
 
     // Hazards
@@ -467,7 +507,8 @@ export class GameRenderer {
     p: Platform,
     stage: StageData,
     timeSec: number,
-    trapRadar: boolean
+    trapRadar: boolean,
+    groundSkirtBottom: number
   ): void {
     const biome = stage.biome;
     const depth = 7;
@@ -476,7 +517,7 @@ export class GameRenderer {
     const y = p.y;
     const drawH =
       !p.fallen && p.kind !== 'trapdoor' && p.kind !== 'fake_floor' && p.y + p.h >= VIRTUAL_HEIGHT - 2
-        ? p.h + 180
+        ? Math.max(p.h, groundSkirtBottom - y)
         : p.h;
 
     ctx.save();

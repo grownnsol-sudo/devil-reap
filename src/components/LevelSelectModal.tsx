@@ -37,12 +37,12 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/85"
+      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85"
       role="dialog"
       aria-modal="true"
       aria-label="Stage Select 1 to 500"
     >
-      <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-slate-800">
           <div>
@@ -95,7 +95,7 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
+          <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5 sm:gap-2">
             {stages.map((num) => {
               const unlocked = num <= saveData.highestUnlocked;
               const record = saveData.stageStats[num];
@@ -110,7 +110,7 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
                   disabled={!unlocked}
                   onClick={() => onSelectStage(num)}
                   aria-label={`Stage ${num}${unlocked ? '' : ' locked'}`}
-                  className={`relative flex flex-col items-center justify-center py-2.5 px-1 rounded-xl border transition-all tabular-nums ${
+                  className={`relative flex flex-col items-center justify-center min-h-[48px] py-2 px-1 rounded-xl border transition-all tabular-nums ${
                     !unlocked
                       ? 'bg-slate-950/60 border-slate-800/80 text-slate-600 cursor-not-allowed'
                       : isCurrent

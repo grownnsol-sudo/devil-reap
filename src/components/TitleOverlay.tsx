@@ -21,7 +21,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onToggleMute,
 }) => {
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-10 pointer-events-none">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-8 md:p-10 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pointer-events-none">
       {/* Top-right mute control */}
       <div className="flex justify-end">
         <button
@@ -38,10 +38,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Center / Upper-third Title Lockup over negative sky space */}
-      <div className="flex flex-col items-center text-center my-auto -mt-10 max-w-xl mx-auto">
+      <div className="flex flex-col items-center text-center my-auto sm:-mt-8 max-w-xl mx-auto px-2">
         <svg
           viewBox="0 0 420 124"
-          className="w-full max-w-[380px] md:max-w-[440px] h-auto"
+          className="w-full max-w-[270px] sm:max-w-[380px] md:max-w-[440px] h-auto"
           role="img"
           aria-label="Devil's Leap"
         >
@@ -100,11 +100,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </text>
         </svg>
 
-        <p className="mt-3 text-sm md:text-base text-amber-50/90 font-medium hud-text-shadow">
+        <p className="mt-2 sm:mt-3 text-xs sm:text-base text-amber-50/90 font-medium hud-text-shadow">
           Unlocked Stage {highestUnlocked} of 500 · {totalDeaths.toLocaleString()} Total Falls
         </p>
 
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3 pointer-events-auto">
+        <div className="mt-4 sm:mt-6 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 pointer-events-auto">
           <button
             type="button"
             data-start="true"
@@ -112,7 +112,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onStart();
             }}
-            className="flex items-center gap-2.5 px-7 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:translate-y-0.5 text-slate-950 font-display font-bold text-lg shadow-[0_4px_0_#92400e] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2 px-6 py-3 sm:px-7 sm:py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:translate-y-0.5 text-slate-950 font-display font-bold text-base sm:text-lg shadow-[0_4px_0_#92400e] transition-all whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
           >
             <Play className="w-5 h-5 fill-current" />
             <span>{currentStage > 1 ? `Continue Stage ${currentStage}` : 'Play Stage 1'}</span>
@@ -124,7 +124,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onOpenStages();
             }}
-            className="flex items-center gap-2 px-5 py-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-600/80 text-slate-100 font-semibold text-base transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2 px-5 py-3 sm:py-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-600/80 text-slate-100 font-semibold text-sm sm:text-base transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
           >
             <Grid3X3 className="w-4 h-4 text-amber-400" />
             <span>Stages 1–500</span>
@@ -133,8 +133,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Flat, borderless bottom control hint */}
-      <div className="text-center text-xs md:text-sm text-slate-200/85 hud-text-shadow font-medium">
-        WASD / Arrows Move · Space Jump · R Restart · Esc Pause
+      <div className="text-center text-[11px] sm:text-sm text-slate-200/85 hud-text-shadow font-medium">
+        <span className="hidden md:inline">WASD / Arrows Move · Space Jump · R Restart · Esc Pause</span>
+        <span className="md:hidden">Tap Left / Right &amp; Jump Buttons · Trust Nothing</span>
       </div>
     </div>
   );
