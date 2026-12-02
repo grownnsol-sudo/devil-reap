@@ -343,12 +343,23 @@ export class GameEngine {
         plat.vx = (plat.x - prevX) / Math.max(dt, 0.001);
         plat.vy = (plat.y - prevY) / Math.max(dt, 0.001);
       } else if (plat.kind === 'trapdoor') {
-        const cx = plat.x + plat.w * 0.5;
-        const cy = plat.y;
-        const dist = Math.hypot(pCx - cx, pCy - cy);
-        if (!plat.triggered && dist < (plat.triggerDist ?? 80)) {
+        let shouldTrigger = false;
+        if (plat.triggerOnStep) {
+          const onFootTop =
+            this.px + PLAYER_W > plat.x + 6 &&
+            this.px < plat.x + plat.w - 6 &&
+            Math.abs(this.py + PLAYER_H - plat.y) <= 10 &&
+            this.vy >= -40;
+          shouldTrigger = onFootTop;
+        } else {
+          const cx = plat.x + plat.w * 0.5;
+          const cy = plat.y;
+          const dist = Math.hypot(pCx - cx, pCy - cy);
+          shouldTrigger = dist < (plat.triggerDist ?? 75);
+        }
+        if (!plat.triggered && shouldTrigger) {
           plat.triggered = true;
-          plat.triggerTimer = plat.fallDelay ?? 0.08;
+          plat.triggerTimer = plat.fallDelay ?? 0.1;
           SoundEngine.playTrapdoor();
         }
         if (plat.triggered && !plat.fallen) {
@@ -356,10 +367,20 @@ export class GameEngine {
           plat.triggerTimer -= dt;
           if (plat.triggerTimer <= 0) {
             plat.fallen = true;
+            plat.vy = 120;
+            this.particles.burst(
+              plat.x + plat.w * 0.5,
+              plat.y + 8,
+              10,
+              this.stage.biome.platformTop,
+              150,
+              3.5,
+              420
+            );
           }
         }
         if (plat.fallen) {
-          plat.vy += 1550 * dt;
+          plat.vy += 1750 * dt;
           plat.y += plat.vy * dt;
         }
       } else if (plat.kind === 'crumble') {
@@ -368,11 +389,21 @@ export class GameEngine {
           plat.triggerTimer -= dt;
           if (plat.triggerTimer <= 0) {
             plat.fallen = true;
+            plat.vy = 95;
             SoundEngine.playTrapdoor();
+            this.particles.burst(
+              plat.x + plat.w * 0.5,
+              plat.y + 8,
+              10,
+              '#94a3b8',
+              140,
+              3.5,
+              420
+            );
           }
         }
         if (plat.fallen) {
-          plat.vy += 1400 * dt;
+          plat.vy += 1650 * dt;
           plat.y += plat.vy * dt;
         }
       }

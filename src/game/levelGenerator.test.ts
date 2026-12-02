@@ -107,3 +107,20 @@ test('computeViewportLayout adapts cleanly to portrait, landscape mobile, and de
   assert.equal(desktop.scale, 1.5);
   assert.equal(desktop.visibleWorldW, 960);
 });
+
+test('all stages include falling floor sections with step triggers on ground traps', () => {
+  const stage1 = generateStage(1);
+  const groundTrap = stage1.platforms.find((p) => p.kind === 'trapdoor');
+  assert.ok(groundTrap, 'Stage 1 should include a falling floor trapdoor');
+  assert.equal(groundTrap.triggerOnStep, true);
+  assert.equal(groundTrap.h, 120);
+
+  for (let s = 1; s <= 500; s++) {
+    const st = generateStage(s);
+    const hasFalling = st.platforms.some(
+      (p) => p.kind === 'trapdoor' || p.kind === 'crumble'
+    );
+    assert.equal(hasFalling, true, `Stage ${s} should include at least one falling floor`);
+  }
+});
+

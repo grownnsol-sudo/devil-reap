@@ -1019,13 +1019,13 @@ export class GameRenderer {
   ): void {
     const biome = stage.biome;
     const depth = 7;
-    const jitterX = p.triggered && !p.fallen ? (Math.random() - 0.5) * 4 : 0;
+    const jitterX = p.triggered && !p.fallen ? (Math.random() - 0.5) * 6 : 0;
     const x = p.x + jitterX;
     const y = p.y;
-    const drawH =
-      !p.fallen && p.kind !== 'trapdoor' && p.kind !== 'fake_floor' && p.y + p.h >= VIRTUAL_HEIGHT - 2
-        ? Math.max(p.h, groundSkirtBottom - y)
-        : p.h;
+    const isGroundSkirt = p.kind !== 'fake_floor' && p.origY + p.h >= VIRTUAL_HEIGHT - 2;
+    const drawH = isGroundSkirt
+      ? Math.max(p.h, groundSkirtBottom - p.origY)
+      : p.h;
 
     ctx.save();
     if (p.kind === 'fake_floor') {
@@ -1111,10 +1111,17 @@ export class GameRenderer {
         ctx.fill();
       }
       if (p.kind === 'trapdoor') {
-        // Subtle seam line only visible closely or when triggered
-        ctx.fillStyle = 'rgba(0,0,0,0.35)';
-        ctx.fillRect(x + 2, y + 10, 4, 6);
-        ctx.fillRect(x + p.w - 6, y + 10, 4, 6);
+        // Disguised hairline joint seam (only cracks visibly once triggered)
+        if (p.triggered) {
+          ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x + 1, y);
+          ctx.lineTo(x + 1, y + Math.min(drawH, 48));
+          ctx.moveTo(x + p.w - 1, y);
+          ctx.lineTo(x + p.w - 1, y + Math.min(drawH, 48));
+          ctx.stroke();
+        }
       } else if (p.kind === 'crumble') {
         ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
         ctx.lineWidth = 1.5;

@@ -138,15 +138,15 @@ function buildTutorialStage(stageNumber: number): StageData {
   switch (stageNumber) {
     case 1: {
       title = 'First Step';
-      subtitle = 'Clear the hidden drop, steel hurdles, and shifting beam.';
+      subtitle = 'Watch your footing—solid ground can drop right out from under you.';
       worldWidth = 1640;
       platforms.push(
-        makePlatform('s1_p1', 0, GROUND_Y, 320, 120, 'solid'),
-        makePlatform('s1_trap', 320, GROUND_Y, 105, 32, 'trapdoor', {
-          triggerDist: 85,
-          fallDelay: 0.08,
+        makePlatform('s1_p1', 0, GROUND_Y, 300, 120, 'solid'),
+        makePlatform('s1_trap', 300, GROUND_Y, 105, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.14,
         }),
-        makePlatform('s1_p2', 425, GROUND_Y, 340, 120, 'solid'),
+        makePlatform('s1_p2', 405, GROUND_Y, 360, 120, 'solid'),
         makePlatform('s1_hurdle', 575, GROUND_Y - 46, 68, 46, 'solid'),
         makePlatform('s1_step', 855, 365, 130, 28, 'solid'),
         makePlatform('s1_mv', 1065, 355, 110, 28, 'moving', {
@@ -155,32 +155,42 @@ function buildTutorialStage(stageNumber: number): StageData {
           moveSpeed: 1.8,
           phase: 0.4,
         }),
-        makePlatform('s1_p3', 1265, GROUND_Y, 375, 120, 'solid'),
-        makePlatform('s1_hurdle2', 1370, GROUND_Y - 44, 55, 44, 'solid')
+        makePlatform('s1_p3', 1265, GROUND_Y, 140, 120, 'solid'),
+        makePlatform('s1_hurdle2', 1335, GROUND_Y - 44, 52, 44, 'solid'),
+        makePlatform('s1_trap2', 1405, GROUND_Y, 85, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.12,
+        }),
+        makePlatform('s1_p4', 1490, GROUND_Y, 150, 120, 'solid')
       );
       hazards.push(
         makeHazard('s1_sp', 515, GROUND_Y - 22, 38, 22, 'spike', { dir: 'up' }),
         makeHazard('s1_sp2', 705, GROUND_Y - 22, 38, 22, 'spike', { dir: 'up' }),
-        makeHazard('s1_pop', 1465, GROUND_Y - 24, 42, 24, 'pop_spike', {
+        makeHazard('s1_pop', 1505, GROUND_Y - 24, 36, 24, 'pop_spike', {
           dir: 'up',
           triggerDist: 75,
         })
       );
-      goal = makeDoor(1545, GROUND_Y - DOOR_H);
+      goal = makeDoor(1560, GROUND_Y - DOOR_H);
       break;
     }
     case 2: {
       title = 'Ceiling Check';
-      subtitle = 'Hurdle the beam, bait the ceiling, watch your step.';
+      subtitle = 'Hurdle the beam, bait the ceiling, watch the collapsing floor.';
       worldWidth = 1680;
       platforms.push(
-        makePlatform('s2_p1', 0, GROUND_Y, 740, 120, 'solid'),
+        makePlatform('s2_p1', 0, GROUND_Y, 440, 120, 'solid'),
+        makePlatform('s2_floor_trap', 440, GROUND_Y, 95, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.13,
+        }),
+        makePlatform('s2_p1b', 535, GROUND_Y, 205, 120, 'solid'),
         makePlatform('s2_step', 210, GROUND_Y - 46, 64, 46, 'solid'),
         makePlatform('s2_roof', 345, 130, 190, 32, 'solid'),
         makePlatform('s2_bridge', 830, 365, 175, 28, 'solid'),
         makePlatform('s2_trap', 1005, 365, 95, 28, 'trapdoor', {
-          triggerDist: 80,
-          fallDelay: 0.08,
+          triggerOnStep: true,
+          fallDelay: 0.12,
         }),
         makePlatform('s2_roof2', 1140, 120, 170, 30, 'solid'),
         makePlatform('s2_p2', 1125, GROUND_Y, 555, 120, 'solid')
@@ -205,11 +215,16 @@ function buildTutorialStage(stageNumber: number): StageData {
     }
     case 3: {
       title = 'Cold Feet';
-      subtitle = 'The exit door has stage fright—chase it down.';
+      subtitle = 'The exit door has stage fright—chase it over weak ground.';
       worldWidth = 1660;
       platforms.push(
         makePlatform('s3_p1', 0, GROUND_Y, 340, 120, 'solid'),
-        makePlatform('s3_p2', 435, GROUND_Y, 450, 120, 'solid'),
+        makePlatform('s3_p2', 435, GROUND_Y, 295, 120, 'solid'),
+        makePlatform('s3_trap', 730, GROUND_Y, 85, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.12,
+        }),
+        makePlatform('s3_p2b', 815, GROUND_Y, 70, 120, 'solid'),
         makePlatform('s3_hurdle', 565, GROUND_Y - 48, 65, 48, 'solid'),
         makePlatform('s3_mid', 970, 365, 150, 28, 'solid'),
         makePlatform('s3_p3', 1190, GROUND_Y, 470, 120, 'solid'),
@@ -244,7 +259,11 @@ function buildTutorialStage(stageNumber: number): StageData {
         makePlatform('s4_fake2', 1010, 360, 135, 26, 'fake_floor'),
         makePlatform('s4_low2', 1045, 455, 120, 85, 'bounce', { bounceForce: -790 }),
         makePlatform('s4_mid2', 1210, 345, 165, 28, 'solid'),
-        makePlatform('s4_end', 1455, GROUND_Y, 265, 120, 'solid')
+        makePlatform('s4_trap', 1455, GROUND_Y, 70, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.13,
+        }),
+        makePlatform('s4_end', 1525, GROUND_Y, 195, 120, 'solid')
       );
       hazards.push(
         makeHazard('s4_saw', 545, 333, 38, 38, 'sawblade', {
@@ -264,7 +283,7 @@ function buildTutorialStage(stageNumber: number): StageData {
     }
     case 5: {
       title = 'Pop Quiz';
-      subtitle = 'Hidden floor spikes and crumbling ledges test your timing.';
+      subtitle = 'Hidden floor spikes, crumbling ledges, and a collapsing exit floor.';
       worldWidth = 1740;
       platforms.push(
         makePlatform('s5_p1', 0, GROUND_Y, 275, 120, 'solid'),
@@ -272,8 +291,13 @@ function buildTutorialStage(stageNumber: number): StageData {
         makePlatform('s5_step', 675, GROUND_Y - 46, 70, 46, 'solid'),
         makePlatform('s5_c1', 835, 365, 85, 28, 'crumble', { fallDelay: 0.34 }),
         makePlatform('s5_c2', 1010, 335, 85, 28, 'crumble', { fallDelay: 0.34 }),
-        makePlatform('s5_p3', 1185, GROUND_Y, 555, 120, 'solid'),
-        makePlatform('s5_hurdle', 1360, GROUND_Y - 48, 65, 48, 'solid')
+        makePlatform('s5_p3', 1185, GROUND_Y, 355, 120, 'solid'),
+        makePlatform('s5_hurdle', 1360, GROUND_Y - 48, 65, 48, 'solid'),
+        makePlatform('s5_trap', 1540, GROUND_Y, 75, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.11,
+        }),
+        makePlatform('s5_p4', 1615, GROUND_Y, 125, 120, 'solid')
       );
       hazards.push(
         makeHazard('s5_pop1', 410, GROUND_Y - 26, 48, 26, 'pop_spike', {
@@ -293,7 +317,7 @@ function buildTutorialStage(stageNumber: number): StageData {
           triggerDist: 85,
         })
       );
-      goal = makeDoor(1625, GROUND_Y - DOOR_H);
+      goal = makeDoor(1640, GROUND_Y - DOOR_H);
       break;
     }
     case 6: {
@@ -357,7 +381,11 @@ function buildTutorialStage(stageNumber: number): StageData {
         makePlatform('s7_ice', 220, GROUND_Y, 470, 120, 'ice'),
         makePlatform('s7_mid', 775, 375, 165, 165, 'solid'),
         makePlatform('s7_ice2', 1025, 375, 390, 165, 'ice'),
-        makePlatform('s7_end', 1495, GROUND_Y, 265, 120, 'solid')
+        makePlatform('s7_trap', 1495, GROUND_Y, 80, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.12,
+        }),
+        makePlatform('s7_end', 1575, GROUND_Y, 185, 120, 'solid')
       );
       hazards.push(
         makeHazard('s7_sp', 285, GROUND_Y - 22, 40, 22, 'spike', { dir: 'up' }),
@@ -392,7 +420,11 @@ function buildTutorialStage(stageNumber: number): StageData {
           bounceForce: -820,
         }),
         makePlatform('s8_high2', 1125, 250, 255, 30, 'solid'),
-        makePlatform('s8_end', 1470, GROUND_Y, 330, 120, 'solid')
+        makePlatform('s8_trap', 1470, GROUND_Y, 75, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.12,
+        }),
+        makePlatform('s8_end', 1545, GROUND_Y, 255, 120, 'solid')
       );
       hazards.push(
         makeHazard('s8_ceil', 255, 128, 100, 28, 'ceiling_spike', {
@@ -405,7 +437,7 @@ function buildTutorialStage(stageNumber: number): StageData {
           moveRange: 55,
           moveSpeed: 2.2,
         }),
-        makeHazard('s8_pop', 1560, GROUND_Y - 26, 44, 26, 'pop_spike', {
+        makeHazard('s8_pop', 1580, GROUND_Y - 26, 44, 26, 'pop_spike', {
           dir: 'up',
           triggerDist: 75,
         })
@@ -470,9 +502,9 @@ function buildTutorialStage(stageNumber: number): StageData {
       worldWidth = 2080;
       platforms.push(
         makePlatform('s10_p1', 0, GROUND_Y, 210, 120, 'solid'),
-        makePlatform('s10_t1', 210, GROUND_Y, 90, 32, 'trapdoor', {
-          triggerDist: 85,
-          fallDelay: 0.07,
+        makePlatform('s10_t1', 210, GROUND_Y, 90, 120, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: 0.11,
         }),
         makePlatform('s10_p2', 370, GROUND_Y, 240, 120, 'solid'),
         makePlatform('s10_c1', 690, 370, 75, 28, 'crumble', { fallDelay: 0.34 }),
@@ -543,7 +575,8 @@ type ChunkType =
   | 'bridge_betrayal'
   | 'double_decker'
   | 'elevator_shaft'
-  | 'ice_spring_combo';
+  | 'ice_spring_combo'
+  | 'collapsing_runway';
 
 const ALL_CHUNKS: readonly ChunkType[] = [
   'trapdoor_gap',
@@ -562,6 +595,7 @@ const ALL_CHUNKS: readonly ChunkType[] = [
   'double_decker',
   'elevator_shaft',
   'ice_spring_combo',
+  'collapsing_runway',
 ];
 
 function appendChunk(
@@ -584,16 +618,26 @@ function appendChunk(
       const w1 = 115;
       const wTrap = 95;
       const w2 = 135;
-      const nextY = Math.max(250, Math.min(430, cursorY + rng.int(-45, 35)));
+      const nextY = rng.chance(0.55)
+        ? cursorY
+        : Math.max(250, Math.min(430, cursorY + rng.int(-35, 30)));
       platforms.push(
         makePlatform(`${prefix}_a`, cursorX, cursorY, w1, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_t`, cursorX + w1, cursorY, wTrap, 34, 'trapdoor', {
-          triggerDist: 80,
-          fallDelay: Math.max(0.04, 0.11 - difficulty * 0.06),
-        }),
+        makePlatform(
+          `${prefix}_t`,
+          cursorX + w1,
+          cursorY,
+          wTrap,
+          VIRTUAL_HEIGHT - cursorY,
+          'trapdoor',
+          {
+            triggerOnStep: true,
+            fallDelay: Math.max(0.08, 0.15 - difficulty * 0.06),
+          }
+        ),
         makePlatform(
           `${prefix}_b`,
-          cursorX + w1 + wTrap + 32,
+          cursorX + w1 + wTrap,
           nextY,
           w2,
           VIRTUAL_HEIGHT - nextY,
@@ -602,13 +646,13 @@ function appendChunk(
       );
       if (difficulty > 0.12) {
         hazards.push(
-          makeHazard(`${prefix}_sp`, cursorX + w1 + wTrap + 75, nextY - 24, 38, 24, 'pop_spike', {
+          makeHazard(`${prefix}_sp`, cursorX + w1 + wTrap + 52, nextY - 24, 38, 24, 'pop_spike', {
             dir: 'up',
             triggerDist: 75 + difficulty * 20,
           })
         );
       }
-      return { nextX: cursorX + w1 + wTrap + 32 + w2, nextY };
+      return { nextX: cursorX + w1 + wTrap + w2, nextY };
     }
 
     case 'ceiling_slam': {
@@ -947,8 +991,8 @@ function appendChunk(
       platforms.push(
         makePlatform(`${prefix}_s0`, cursorX, cursorY, startW, VIRTUAL_HEIGHT - cursorY, 'solid'),
         makePlatform(`${prefix}_t1`, cursorX + startW + 30, deckY, segA, 28, 'trapdoor', {
-          triggerDist: 75,
-          fallDelay: Math.max(0.05, 0.1 - difficulty * 0.05),
+          triggerOnStep: true,
+          fallDelay: Math.max(0.09, 0.16 - difficulty * 0.06),
         }),
         makePlatform(`${prefix}_m1`, cursorX + startW + 30 + segA + 55, deckY, segB, 28, 'solid'),
         makePlatform(
@@ -1169,6 +1213,46 @@ function appendChunk(
       return { nextX: cursorX + iceW + bW + 75 + endW, nextY: highY };
     }
 
+    case 'collapsing_runway': {
+      const entryW = 85;
+      const slabW = 88;
+      const slabCount = 4;
+      const exitW = 115;
+      const fallDelay = Math.max(0.11, 0.21 - difficulty * 0.08);
+      platforms.push(
+        makePlatform(`${prefix}_en`, cursorX, cursorY, entryW, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
+      for (let s = 0; s < slabCount; s++) {
+        platforms.push(
+          makePlatform(
+            `${prefix}_t${s}`,
+            cursorX + entryW + s * slabW,
+            cursorY,
+            slabW,
+            VIRTUAL_HEIGHT - cursorY,
+            'trapdoor',
+            {
+              triggerOnStep: true,
+              fallDelay,
+            }
+          )
+        );
+      }
+      const exitX = cursorX + entryW + slabCount * slabW;
+      platforms.push(
+        makePlatform(`${prefix}_ex`, exitX, cursorY, exitW, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
+      if (difficulty > 0.25) {
+        hazards.push(
+          makeHazard(`${prefix}_pop`, exitX + 45, cursorY - 24, 40, 24, 'pop_spike', {
+            dir: 'up',
+            triggerDist: 78 + difficulty * 22,
+          })
+        );
+      }
+      return { nextX: exitX + exitW, nextY: cursorY };
+    }
+
     case 'crumble_steps':
     default: {
       const stepW = Math.max(66, Math.round(84 - difficulty * 16));
@@ -1276,18 +1360,40 @@ export function generateStage(stageNumber: number): StageData {
     cursorY = res.nextY;
   }
 
-  // Final landing pad with Goal Door + guard hurdle/spikes at higher stages
+  // Final landing pad with Goal Door + falling front floor + guard hurdle/spikes at higher stages
   const endGap = rng.int(75, Math.round(105 + difficulty * 20));
   const endY = Math.max(260, Math.min(430, cursorY + rng.int(-40, 30)));
   const endPadX = cursorX + endGap;
   const endPadW = 280;
-  platforms.push(
-    makePlatform('end_pad', endPadX, endY, endPadW, VIRTUAL_HEIGHT - endY, 'solid')
+  const hasFallingFloor = platforms.some(
+    (p) => p.kind === 'trapdoor' || p.kind === 'crumble'
   );
+  const useEndTrap = !hasFallingFloor || (clamped >= 15 && rng.chance(0.45));
+  if (useEndTrap) {
+    const trapW = 75;
+    platforms.push(
+      makePlatform('end_trap', endPadX, endY, trapW, VIRTUAL_HEIGHT - endY, 'trapdoor', {
+        triggerOnStep: true,
+        fallDelay: Math.max(0.09, 0.15 - difficulty * 0.05),
+      }),
+      makePlatform(
+        'end_pad',
+        endPadX + trapW,
+        endY,
+        endPadW - trapW,
+        VIRTUAL_HEIGHT - endY,
+        'solid'
+      )
+    );
+  } else {
+    platforms.push(
+      makePlatform('end_pad', endPadX, endY, endPadW, VIRTUAL_HEIGHT - endY, 'solid')
+    );
+  }
 
   if (clamped >= 20) {
     hazards.push(
-      makeHazard('end_guard', endPadX + 85, endY - 24, 42, 24, 'pop_spike', {
+      makeHazard('end_guard', endPadX + 95, endY - 24, 42, 24, 'pop_spike', {
         dir: 'up',
         triggerDist: 75 + difficulty * 25,
       })
@@ -1306,7 +1412,7 @@ export function generateStage(stageNumber: number): StageData {
   const goal = makeDoor(doorX, doorY, {
     isRunaway,
     runawayTriggerDist: 105,
-    runawayTargetX: endPadX + 16,
+    runawayTargetX: endPadX + (useEndTrap ? 82 : 16),
     runawayTargetY: doorY,
   });
 

@@ -45,6 +45,7 @@ export interface Platform {
   kind: PlatformKind;
   // Trigger / runtime behavior params
   triggerDist?: number;
+  triggerOnStep?: boolean;
   fallDelay?: number;
   moveAxis?: 'x' | 'y';
   moveRange?: number;
