@@ -7,8 +7,13 @@ import {
   VIEW_WIDTH,
   VIRTUAL_HEIGHT,
 } from './levelGenerator';
+import {
+  computeMovingPlatformStep,
+  resolveVerticalPlatformCollision,
+  shouldSkipHorizontalPushout,
+} from './physics';
 import { computeViewportLayout, GameRenderer, ParticlePool, PlayerRenderState } from './renderer';
-import { GameState, GoalDoor, HudSnapshot, StageData } from './types';
+import { GameState, GoalDoor, HudSnapshot, Platform, StageData } from './types';
 
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -42,6 +47,9 @@ export class GameEngine {
   private vy = 0;
   private facing: 1 | -1 = 1;
   private grounded = false;
+  private groundedPlatform: Platform | null = null;
+  private prevPlayerY = 386;
+  private prevPlatformY = new Map<Platform, number>();
   private onIce = false;
   private gravityDir: 1 | -1 = 1;
   private coyoteTimer = 0;
@@ -182,6 +190,9 @@ export class GameEngine {
     this.vy = 0;
     this.facing = 1;
     this.grounded = false;
+    this.groundedPlatform = null;
+    this.prevPlayerY = this.py;
+    this.prevPlatformY.clear();
     this.onIce = false;
     this.gravityDir = 1;
     this.coyoteTimer = 0;
@@ -280,6 +291,7 @@ export class GameEngine {
       return;
     }
 
+    this.prevPlayerY = this.py;
     this.updateTrapsAndPlatforms(dt);
     this.updatePlayerPhysics(dt);
     this.updateGoalDoors(dt);
@@ -334,14 +346,18 @@ export class GameEngine {
     let nearThreat = false;
 
     for (const plat of this.stage.platforms) {
+      this.prevPlatformY.set(plat, plat.y);
       if (plat.kind === 'moving' && plat.moveRange && plat.moveSpeed) {
-        const prevX = plat.x;
-        const prevY = plat.y;
-        const offset = Math.sin(this.timeSec * plat.moveSpeed + plat.phase) * plat.moveRange;
-        if (plat.moveAxis === 'x') plat.x = plat.origX + offset;
-        else plat.y = plat.origY + offset;
-        plat.vx = (plat.x - prevX) / Math.max(dt, 0.001);
-        plat.vy = (plat.y - prevY) / Math.max(dt, 0.001);
+        const step = computeMovingPlatformStep(plat, this.timeSec, dt);
+        plat.x = step.x;
+        plat.y = step.y;
+        plat.vx = step.vx;
+        plat.vy = step.vy;
+        if (this.groundedPlatform === plat) {
+          this.px += step.deltaX;
+          this.py += step.deltaY;
+          this.px = Math.max(0, Math.min(this.stage.worldWidth - PLAYER_W, this.px));
+        }
       } else if (plat.kind === 'trapdoor') {
         let shouldTrigger = false;
         if (plat.triggerOnStep) {
@@ -523,6 +539,7 @@ export class GameEngine {
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       this.vy = PHYSICS.jumpVel * this.gravityDir;
       this.grounded = false;
+      this.groundedPlatform = null;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.scaleX = 0.78;
@@ -563,6 +580,23 @@ export class GameEngine {
     for (const plat of this.stage.platforms) {
       if (plat.kind === 'fake_floor' || plat.fallen) continue;
       if (this.overlaps(this.px, this.py, PLAYER_W, PLAYER_H, plat.x, plat.y, plat.w, plat.h)) {
+        const prevPlatY = this.prevPlatformY.get(plat) ?? plat.y;
+        if (
+          shouldSkipHorizontalPushout({
+            py: this.py,
+            playerH: PLAYER_H,
+            vy: this.vy,
+            prevPy: this.prevPlayerY,
+            gravityDir: this.gravityDir,
+            platY: plat.y,
+            platH: plat.h,
+            platVy: plat.vy,
+            prevPlatY,
+            dt,
+          })
+        ) {
+          continue;
+        }
         if (this.vx > 0) {
           this.px = plat.x - PLAYER_W;
           this.vx = 0;
@@ -576,6 +610,7 @@ export class GameEngine {
     // Vertical move + collision
     const wasGrounded = this.grounded;
     this.grounded = false;
+    this.groundedPlatform = null;
     this.onIce = false;
     this.py += this.vy * dt;
 
@@ -593,48 +628,64 @@ export class GameEngine {
         continue;
       }
 
-      if (this.overlaps(this.px, this.py, PLAYER_W, PLAYER_H, plat.x, plat.y, plat.w, plat.h)) {
-        if (this.vy > 0) {
-          this.py = plat.y - PLAYER_H;
-          if (plat.kind === 'bounce') {
-            this.vy = plat.bounceForce ?? PHYSICS.bounceVel;
-            plat.triggered = true;
-            this.scaleX = 0.72;
-            this.scaleY = 1.32;
-            SoundEngine.playBounce();
-            this.particles.burst(this.px + PLAYER_W * 0.5, plat.y, 10, '#34d399', 180, 3.5, 320);
-          } else {
-            if (!wasGrounded && this.gravityDir === 1 && this.vy > 180) {
-              this.scaleX = 1.24;
-              this.scaleY = 0.76;
-              SoundEngine.playLand();
-              this.particles.burst(this.px + PLAYER_W * 0.5, plat.y, 5, '#cbd5e1', 90, 2.5, 180);
-            }
-            this.vy = 0;
-            if (this.gravityDir === 1) {
-              this.grounded = true;
-              this.onIce = plat.kind === 'ice';
-              if (plat.kind === 'moving') {
-                this.px += plat.vx * dt;
-              }
-              if (plat.kind === 'crumble' && !plat.triggered) {
-                plat.triggered = true;
-                plat.triggerTimer = plat.fallDelay ?? 0.34;
-              }
-            }
+      const prevPlatY = this.prevPlatformY.get(plat) ?? plat.y;
+      const resolution = resolveVerticalPlatformCollision({
+        px: this.px,
+        py: this.py,
+        playerW: PLAYER_W,
+        playerH: PLAYER_H,
+        vy: this.vy,
+        prevPy: this.prevPlayerY,
+        gravityDir: this.gravityDir,
+        platX: plat.x,
+        platY: plat.y,
+        platW: plat.w,
+        platH: plat.h,
+        platVy: plat.vy,
+        prevPlatY,
+      });
+
+      if (resolution === 'top') {
+        this.py = plat.y - PLAYER_H;
+        if (plat.kind === 'bounce') {
+          this.vy = plat.bounceForce ?? PHYSICS.bounceVel;
+          plat.triggered = true;
+          this.scaleX = 0.72;
+          this.scaleY = 1.32;
+          SoundEngine.playBounce();
+          this.particles.burst(this.px + PLAYER_W * 0.5, plat.y, 10, '#34d399', 180, 3.5, 320);
+        } else {
+          if (!wasGrounded && this.gravityDir === 1 && this.vy > 180) {
+            this.scaleX = 1.24;
+            this.scaleY = 0.76;
+            SoundEngine.playLand();
+            this.particles.burst(this.px + PLAYER_W * 0.5, plat.y, 5, '#cbd5e1', 90, 2.5, 180);
           }
-        } else if (this.vy < 0) {
-          this.py = plat.y + plat.h;
           this.vy = 0;
-          if (this.gravityDir === -1) {
-            if (!wasGrounded) {
-              this.scaleX = 1.24;
-              this.scaleY = 0.76;
-              SoundEngine.playLand();
-            }
+          if (this.gravityDir === 1) {
             this.grounded = true;
+            this.groundedPlatform = plat;
             this.onIce = plat.kind === 'ice';
+            if (plat.kind === 'crumble' && !plat.triggered) {
+              plat.triggered = true;
+              plat.triggerTimer = plat.fallDelay ?? 0.34;
+            }
           }
+        }
+      } else if (resolution === 'bottom') {
+        this.py = plat.y + plat.h;
+        if (this.gravityDir === -1) {
+          if (!wasGrounded) {
+            this.scaleX = 1.24;
+            this.scaleY = 0.76;
+            SoundEngine.playLand();
+          }
+          this.vy = 0;
+          this.grounded = true;
+          this.groundedPlatform = plat;
+          this.onIce = plat.kind === 'ice';
+        } else {
+          this.vy = Math.max(0, plat.vy);
         }
       }
     }

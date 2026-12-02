@@ -1135,14 +1135,14 @@ function appendChunk(
       hazards.push(
         makeHazard(
           `${prefix}_saw`,
-          cursorX + startW + 85,
-          topY + 25,
+          cursorX + startW + 60 + liftW + 14,
+          topY - 42,
           38,
           38,
           'sawblade',
           {
-            moveAxis: 'x',
-            moveRange: 45,
+            moveAxis: 'y',
+            moveRange: 36,
             moveSpeed: 2.0 * speedScale,
             phase: rng.range(0, Math.PI * 2),
           }
