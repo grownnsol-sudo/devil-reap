@@ -61,7 +61,16 @@ test('star rating and save progression update cleanly', () => {
   assert.equal(skipped.highestUnlocked, 3);
 });
 
-test('hurdles and hazard density scale progressively stage by stage', () => {
+test('hurdles, stage length, and hazard density scale progressively stage by stage', () => {
+  for (let s = 1; s <= 10; s++) {
+    const st = generateStage(s);
+    assert.ok(st.worldWidth >= 1600, `Expected tutorial stage ${s} worldWidth >= 1600, got ${st.worldWidth}`);
+  }
+  for (let s = 51; s <= 500; s += 50) {
+    const st = generateStage(s);
+    assert.ok(st.worldWidth >= 2100, `Expected stage ${s} worldWidth >= 2100, got ${st.worldWidth}`);
+  }
+
   const avgComplexity = (from: number, to: number) => {
     let sum = 0;
     for (let s = from; s <= to; s++) {
@@ -72,15 +81,15 @@ test('hurdles and hazard density scale progressively stage by stage', () => {
   };
 
   const b1 = avgComplexity(1, 10);
-  const b2 = avgComplexity(11, 60);
-  const b3 = avgComplexity(61, 180);
-  const b4 = avgComplexity(181, 340);
-  const b5 = avgComplexity(341, 500);
+  const b2 = avgComplexity(11, 50);
+  const b3 = avgComplexity(51, 150);
+  const b4 = avgComplexity(151, 320);
+  const b5 = avgComplexity(321, 500);
 
-  assert.ok(b1 < b2, `Expected 1-10 (${b1}) < 11-60 (${b2})`);
-  assert.ok(b2 < b3, `Expected 11-60 (${b2}) < 61-180 (${b3})`);
-  assert.ok(b3 < b4, `Expected 61-180 (${b3}) < 181-340 (${b4})`);
-  assert.ok(b4 < b5, `Expected 181-340 (${b4}) < 341-500 (${b5})`);
+  assert.ok(b1 < b2, `Expected 1-10 (${b1}) < 11-50 (${b2})`);
+  assert.ok(b2 < b3, `Expected 11-50 (${b2}) < 51-150 (${b3})`);
+  assert.ok(b3 < b4, `Expected 51-150 (${b3}) < 151-320 (${b4})`);
+  assert.ok(b4 < b5, `Expected 151-320 (${b4}) < 321-500 (${b5})`);
 });
 
 test('computeViewportLayout adapts cleanly to portrait, landscape mobile, and desktop', async () => {

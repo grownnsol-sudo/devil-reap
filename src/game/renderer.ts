@@ -1,4 +1,5 @@
-import { PLAYER_H, PLAYER_W, VIEW_WIDTH, VIRTUAL_HEIGHT } from './levelGenerator';
+import { GROUND_Y, PLAYER_H, PLAYER_W, VIEW_WIDTH, VIRTUAL_HEIGHT } from './levelGenerator';
+import { createRng } from './prng';
 import { BiomeId, GoalDoor, GravityZone, Hazard, Platform, StageData } from './types';
 
 export interface PlayerRenderState {
@@ -131,6 +132,53 @@ interface AmbientMote {
   alpha: number;
 }
 
+interface BuildingWindowGrid {
+  cols: number;
+  rows: number;
+  litMask: boolean[];
+}
+
+interface BuildingDef {
+  x: number;
+  w: number;
+  h: number;
+  layer: 'far' | 'mid';
+  style: 'skyscraper' | 'stepped' | 'slanted' | 'warehouse' | 'dome';
+  hasSpire: boolean;
+  hasBeacon: boolean;
+  hasWaterTank: boolean;
+  hasSmokestack: boolean;
+  beaconPhase: number;
+  shadeDelta: number;
+  windows: BuildingWindowGrid;
+}
+
+interface CloudDef {
+  x: number;
+  y: number;
+  scale: number;
+  speed: number;
+  puffs: Array<{ ox: number; oy: number; rx: number; ry: number }>;
+}
+
+interface RainDrop {
+  x: number;
+  y: number;
+  len: number;
+  speed: number;
+  depth: 0 | 1;
+}
+
+interface RainSplash {
+  active: boolean;
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+}
+
+const SKYLINE_TILE_W = 1600;
+
 export interface ViewportLayout {
   scale: number;
   renderW: number;
@@ -177,28 +225,274 @@ export function computeViewportLayout(canvasW: number, canvasH: number): Viewpor
 
 export class GameRenderer {
   private motes: AmbientMote[] = [];
+  private farBuildings: BuildingDef[] = [];
+  private midBuildings: BuildingDef[] = [];
+  private farTileCanvas: HTMLCanvasElement | null = null;
+  private midTileCanvas: HTMLCanvasElement | null = null;
+  private clouds: CloudDef[] = [];
+  private rainDrops: RainDrop[] = [];
+  private rainSplashes: RainSplash[] = Array.from({ length: 28 }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    life: 0,
+    maxLife: 0.25,
+  }));
+  private splashCursor = 0;
   private lastBiome: BiomeId | null = null;
 
-  private initMotes(biomeId: BiomeId): void {
+  private initAtmosphere(biomeId: BiomeId, baseColorFar: string, baseColorNear: string, litColor: string): void {
     this.lastBiome = biomeId;
+    this.farTileCanvas = null;
+    this.midTileCanvas = null;
+    const seedMap: Record<BiomeId, number> = {
+      construction: 101,
+      factory: 202,
+      cryo: 303,
+      foundry: 404,
+      orbital: 505,
+    };
+    const rng = createRng(seedMap[biomeId]);
+
     this.motes = Array.from({ length: 42 }, () => ({
-      x: Math.random() * VIEW_WIDTH,
-      y: Math.random() * VIRTUAL_HEIGHT,
+      x: rng.range(0, VIEW_WIDTH),
+      y: rng.range(0, VIRTUAL_HEIGHT),
       vx:
         biomeId === 'cryo'
-          ? (Math.random() - 0.5) * 28
+          ? rng.range(-18, 18)
           : biomeId === 'foundry'
-          ? (Math.random() - 0.5) * 22
-          : (Math.random() - 0.5) * 16,
+          ? rng.range(-14, 14)
+          : rng.range(-10, 10),
       vy:
         biomeId === 'cryo'
-          ? 28 + Math.random() * 36
+          ? rng.range(26, 62)
           : biomeId === 'foundry' || biomeId === 'factory'
-          ? -(20 + Math.random() * 35)
-          : (Math.random() - 0.5) * 12,
-      r: biomeId === 'orbital' ? 0.9 + Math.random() * 1.6 : 1.5 + Math.random() * 2.5,
-      alpha: 0.25 + Math.random() * 0.65,
+          ? -rng.range(20, 52)
+          : rng.range(-6, 6),
+      r: biomeId === 'orbital' ? rng.range(0.9, 2.4) : rng.range(1.4, 3.6),
+      alpha: rng.range(0.25, 0.85),
     }));
+
+    // Generate Far & Mid realistic architectural skylines across repeating tile
+    this.farBuildings = [];
+    this.midBuildings = [];
+
+    let fx = 0;
+    while (fx < SKYLINE_TILE_W) {
+      const w = rng.int(58, 118);
+      const h = rng.int(165, 340);
+      const cols = Math.max(2, Math.floor((w - 14) / 14));
+      const rows = Math.max(4, Math.floor((h - 28) / 16));
+      const litMask: boolean[] = [];
+      for (let i = 0; i < cols * rows; i++) {
+        litMask.push(rng.chance(0.32));
+      }
+      const styles: BuildingDef['style'][] =
+        biomeId === 'factory'
+          ? ['warehouse', 'stepped', 'skyscraper']
+          : biomeId === 'cryo'
+          ? ['dome', 'slanted', 'stepped']
+          : ['skyscraper', 'stepped', 'slanted'];
+      this.farBuildings.push({
+        x: fx,
+        w,
+        h,
+        layer: 'far',
+        style: rng.pick(styles),
+        hasSpire: rng.chance(0.38),
+        hasBeacon: rng.chance(0.45),
+        hasWaterTank: false,
+        hasSmokestack: biomeId === 'factory' || biomeId === 'foundry' ? rng.chance(0.4) : false,
+        beaconPhase: rng.range(0, Math.PI * 2),
+        shadeDelta: rng.range(0, 1),
+        windows: { cols, rows, litMask },
+      });
+      fx += w + rng.int(4, 18);
+    }
+
+    let mx = 0;
+    while (mx < SKYLINE_TILE_W) {
+      const w = rng.int(72, 140);
+      const h = rng.int(115, 255);
+      const cols = Math.max(3, Math.floor((w - 16) / 16));
+      const rows = Math.max(3, Math.floor((h - 24) / 18));
+      const litMask: boolean[] = [];
+      for (let i = 0; i < cols * rows; i++) {
+        litMask.push(rng.chance(0.42));
+      }
+      const styles: BuildingDef['style'][] =
+        biomeId === 'factory' || biomeId === 'foundry'
+          ? ['warehouse', 'stepped', 'skyscraper']
+          : biomeId === 'cryo'
+          ? ['dome', 'stepped', 'slanted']
+          : ['skyscraper', 'stepped', 'slanted'];
+      this.midBuildings.push({
+        x: mx,
+        w,
+        h,
+        layer: 'mid',
+        style: rng.pick(styles),
+        hasSpire: rng.chance(0.22),
+        hasBeacon: rng.chance(0.35),
+        hasWaterTank: biomeId === 'construction' && rng.chance(0.32),
+        hasSmokestack: (biomeId === 'factory' || biomeId === 'foundry') && rng.chance(0.5),
+        beaconPhase: rng.range(0, Math.PI * 2),
+        shadeDelta: rng.range(0, 1),
+        windows: { cols, rows, litMask },
+      });
+      mx += w + rng.int(10, 32);
+    }
+
+    // Generate drifting layered sky clouds
+    this.clouds = Array.from({ length: 10 }, (_, idx) => ({
+      x: (idx / 10) * SKYLINE_TILE_W + rng.range(-30, 30),
+      y: rng.range(42, 165),
+      scale: rng.range(0.75, 1.35),
+      speed: rng.range(9, 22),
+      puffs: [
+        { ox: -34, oy: 6, rx: 28, ry: 15 },
+        { ox: -10, oy: -4, rx: 34, ry: 20 },
+        { ox: 20, oy: 0, rx: 30, ry: 17 },
+        { ox: 44, oy: 7, rx: 22, ry: 13 },
+      ],
+    }));
+
+    // Initialize pooled raindrops
+    this.rainDrops = Array.from({ length: 135 }, (_, i) => ({
+      x: rng.range(0, VIEW_WIDTH + 180),
+      y: rng.range(0, VIRTUAL_HEIGHT),
+      len: i % 3 === 0 ? rng.range(16, 24) : rng.range(10, 15),
+      speed: i % 3 === 0 ? rng.range(620, 760) : rng.range(460, 580),
+      depth: i % 3 === 0 ? 1 : 0,
+    }));
+
+    // Bake static architectural skylines onto offscreen tile canvases
+    this.farTileCanvas = this.bakeSkylineTile(this.farBuildings, baseColorFar, litColor, 0.55, 8);
+    this.midTileCanvas = this.bakeSkylineTile(this.midBuildings, baseColorNear, litColor, 0.92, 12);
+  }
+
+  private bakeSkylineTile(
+    buildings: BuildingDef[],
+    baseColor: string,
+    litColor: string,
+    windowAlpha: number,
+    sideDepth: number
+  ): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = SKYLINE_TILE_W;
+    canvas.height = VIRTUAL_HEIGHT;
+    const tctx = canvas.getContext('2d');
+    if (!tctx) return null;
+
+    const tileBaseY = 475;
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      const bx = b.x;
+      const topY = tileBaseY - b.h;
+      const fullH = VIRTUAL_HEIGHT - topY;
+
+      tctx.fillStyle = baseColor;
+      if (b.style === 'stepped') {
+        const tierW = b.w * 0.64;
+        const tierX = bx + (b.w - tierW) * 0.5;
+        const tierH = 26;
+        tctx.fillRect(bx, topY + tierH, b.w, fullH - tierH);
+        tctx.fillRect(tierX, topY, tierW, tierH + 4);
+      } else if (b.style === 'slanted') {
+        tctx.beginPath();
+        tctx.moveTo(bx, topY + 22);
+        tctx.lineTo(bx + b.w, topY);
+        tctx.lineTo(bx + b.w, VIRTUAL_HEIGHT);
+        tctx.lineTo(bx, VIRTUAL_HEIGHT);
+        tctx.closePath();
+        tctx.fill();
+      } else if (b.style === 'dome') {
+        tctx.fillRect(bx, topY + 24, b.w, fullH - 24);
+        tctx.beginPath();
+        tctx.ellipse(bx + b.w * 0.5, topY + 26, b.w * 0.44, 24, 0, Math.PI, 0);
+        tctx.fill();
+      } else if (b.style === 'warehouse') {
+        tctx.fillRect(bx, topY + 18, b.w, fullH - 18);
+        const teeth = 3;
+        const tw = b.w / teeth;
+        tctx.beginPath();
+        for (let t = 0; t < teeth; t++) {
+          const tx = bx + t * tw;
+          tctx.moveTo(tx, topY + 18);
+          tctx.lineTo(tx + tw * 0.72, topY);
+          tctx.lineTo(tx + tw, topY + 18);
+        }
+        tctx.fill();
+      } else {
+        tctx.fillRect(bx, topY, b.w, fullH);
+      }
+
+      tctx.fillStyle = 'rgba(2, 6, 23, 0.34)';
+      tctx.fillRect(bx + b.w - sideDepth, topY + (b.style === 'skyscraper' ? 0 : 22), sideDepth, fullH);
+
+      tctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      if (b.style === 'skyscraper') {
+        tctx.fillRect(bx, topY, b.w - sideDepth, 2);
+      }
+
+      if (b.hasSpire) {
+        const sx = bx + b.w * 0.5 - 1.5;
+        tctx.fillStyle = baseColor;
+        tctx.fillRect(sx, topY - 28, 3, 28);
+      }
+
+      if (b.hasWaterTank) {
+        const tx = bx + 14;
+        tctx.fillStyle = baseColor;
+        tctx.fillRect(tx + 3, topY - 8, 2, 8);
+        tctx.fillRect(tx + 15, topY - 8, 2, 8);
+        tctx.fillRect(tx, topY - 22, 20, 14);
+      }
+
+      if (b.hasSmokestack) {
+        const px = bx + 16;
+        tctx.fillStyle = baseColor;
+        tctx.fillRect(px, topY - 34, 10, 36);
+      }
+
+      const winStartY = topY + (b.style === 'skyscraper' ? 12 : 30);
+      const usableW = b.w - sideDepth - 14;
+      if (usableW > 12) {
+        const colStep = usableW / b.windows.cols;
+        const rowStep = 15;
+        const winW = Math.max(4, colStep * 0.56);
+        const winH = 7;
+
+        tctx.fillStyle = 'rgba(2, 6, 23, 0.38)';
+        for (let r = 0; r < b.windows.rows; r++) {
+          const wy = winStartY + r * rowStep;
+          if (wy + winH > VIRTUAL_HEIGHT) break;
+          for (let c = 0; c < b.windows.cols; c++) {
+            if (!b.windows.litMask[r * b.windows.cols + c]) {
+              const wx = bx + 7 + c * colStep;
+              tctx.fillRect(wx, wy, winW, winH);
+            }
+          }
+        }
+
+        tctx.save();
+        tctx.globalAlpha = windowAlpha;
+        tctx.fillStyle = litColor;
+        for (let r = 0; r < b.windows.rows; r++) {
+          const wy = winStartY + r * rowStep;
+          if (wy + winH > VIRTUAL_HEIGHT) break;
+          for (let c = 0; c < b.windows.cols; c++) {
+            if (b.windows.litMask[r * b.windows.cols + c]) {
+              const wx = bx + 7 + c * colStep;
+              tctx.fillRect(wx, wy, winW, winH);
+            }
+          }
+        }
+        tctx.restore();
+      }
+    }
+    return canvas;
   }
 
   public render(
@@ -216,7 +510,12 @@ export class GameRenderer {
     dt: number
   ): void {
     if (this.lastBiome !== stage.biome.id) {
-      this.initMotes(stage.biome.id);
+      this.initAtmosphere(
+        stage.biome.id,
+        stage.biome.parallaxFar,
+        stage.biome.parallaxNear,
+        stage.biome.buildingLitColor
+      );
     }
 
     const { scale, renderW, renderH, offsetX, offsetY } = computeViewportLayout(canvasW, canvasH);
@@ -225,16 +524,16 @@ export class GameRenderer {
     ctx.save();
     ctx.scale(scale, scale);
 
-    // Fill outer overscan with biome sky
+    // Fill outer overscan with modern biome sky gradient
     const skyGrad = ctx.createLinearGradient(0, 0, 0, renderH);
     skyGrad.addColorStop(0, stage.biome.skyTop);
-    skyGrad.addColorStop(0.55, stage.biome.skyMid);
+    skyGrad.addColorStop(0.52, stage.biome.skyMid);
     skyGrad.addColorStop(1, stage.biome.skyBottom);
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, renderW, renderH);
 
-    // Draw biome parallax backdrop in screen space
-    this.drawBiomeBackdrop(ctx, renderW, renderH, stage, cameraX, timeSec, dt);
+    // Draw clouds, modern real buildings backside, and parallax features
+    this.drawBiomeBackdrop(ctx, renderW, renderH, offsetY, stage, cameraX, timeSec, dt);
 
     // World space transform
     ctx.save();
@@ -245,7 +544,7 @@ export class GameRenderer {
       this.drawGravityZone(ctx, gz, timeSec);
     }
 
-    // Platforms (2.5D extruded)
+    // Platforms (2.5D extruded with modern wet sheen)
     for (const plat of stage.platforms) {
       if (plat.fallen && plat.y > VIRTUAL_HEIGHT + 160) continue;
       this.drawPlatform25D(ctx, plat, stage, timeSec, trapRadarActive, groundSkirtBottom);
@@ -290,6 +589,9 @@ export class GameRenderer {
 
     ctx.restore();
 
+    // Foreground diagonal rain & splashes across the scene
+    this.drawRainWeather(ctx, renderW, renderH, offsetY, stage, dt);
+
     // Subtle biome-bottom hazard glow for pits
     const pitGlow = ctx.createLinearGradient(0, renderH - 55, 0, renderH);
     pitGlow.addColorStop(0, 'rgba(0,0,0,0)');
@@ -309,121 +611,146 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
+    offsetY: number,
     stage: StageData,
     cameraX: number,
     timeSec: number,
     dt: number
   ): void {
     const biome = stage.biome;
-    const p1 = -(cameraX * 0.14) % 420;
-    const p2 = -(cameraX * 0.32) % 360;
+    const baseSkylineY = offsetY + GROUND_Y + 55;
 
+    // 1. Celestial bodies / horizon lighting behind clouds & buildings
     if (biome.id === 'construction') {
-      // Warm sunset orb
-      const sunGrad = ctx.createRadialGradient(w * 0.72, h * 0.34, 10, w * 0.72, h * 0.34, 150);
-      sunGrad.addColorStop(0, 'rgba(255, 232, 163, 0.92)');
-      sunGrad.addColorStop(0.35, 'rgba(251, 146, 60, 0.45)');
+      const sunGrad = ctx.createRadialGradient(w * 0.72, h * 0.32, 12, w * 0.72, h * 0.32, 175);
+      sunGrad.addColorStop(0, 'rgba(255, 237, 179, 0.94)');
+      sunGrad.addColorStop(0.32, 'rgba(251, 146, 60, 0.42)');
       sunGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
       ctx.fillStyle = sunGrad;
       ctx.beginPath();
-      ctx.arc(w * 0.72, h * 0.34, 150, 0, Math.PI * 2);
+      ctx.arc(w * 0.72, h * 0.32, 175, 0, Math.PI * 2);
       ctx.fill();
-
-      // City skyline silhouettes
-      ctx.fillStyle = biome.parallaxFar;
-      for (let x = p1 - 420; x < w + 420; x += 140) {
-        const bh = 130 + ((Math.abs(Math.floor(x / 140)) * 47) % 110);
-        ctx.fillRect(x, h - bh, 118, bh);
-        ctx.fillRect(x + 25, h - bh - 24, 52, 24);
-      }
-
-      // Near crane silhouettes
-      ctx.fillStyle = biome.parallaxNear;
-      for (let x = p2 - 360; x < w + 360; x += 360) {
-        ctx.fillRect(x + 60, h - 320, 14, 320);
-        ctx.fillRect(x + 20, h - 310, 210, 10);
-        ctx.strokeStyle = biome.parallaxNear;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(x + 67, h - 335);
-        ctx.lineTo(x + 200, h - 305);
-        ctx.stroke();
-      }
-    } else if (biome.id === 'factory') {
-      // Rotating giant gears
-      ctx.fillStyle = biome.parallaxFar;
-      for (let i = 0; i < 4; i++) {
-        const gx = ((p1 + i * 290 + 160) % (w + 300)) - 100;
-        const gy = 170 + (i % 2) * 110;
-        const r = 74 + (i % 2) * 28;
-        this.drawGear(ctx, gx, gy, r, 10, timeSec * (i % 2 === 0 ? 0.35 : -0.28));
-      }
-      // Factory vertical girders
-      ctx.fillStyle = biome.parallaxNear;
-      for (let x = p2 - 360; x < w + 360; x += 240) {
-        ctx.fillRect(x + 40, 0, 22, h);
-        ctx.fillRect(x, 120, 240, 14);
-      }
     } else if (biome.id === 'cryo') {
-      // Aurora shimmer
-      const aurGrad = ctx.createLinearGradient(0, 40, w, 240);
+      const aurGrad = ctx.createLinearGradient(0, 30, w, 240);
       aurGrad.addColorStop(0, 'rgba(56, 189, 248, 0.03)');
-      aurGrad.addColorStop(0.5, 'rgba(34, 211, 238, 0.16)');
-      aurGrad.addColorStop(1, 'rgba(129, 140, 248, 0.05)');
+      aurGrad.addColorStop(0.5, 'rgba(34, 211, 238, 0.2)');
+      aurGrad.addColorStop(1, 'rgba(129, 140, 248, 0.06)');
       ctx.fillStyle = aurGrad;
       ctx.beginPath();
       ctx.moveTo(0, 180);
       for (let x = 0; x <= w; x += 80) {
-        ctx.lineTo(x, 110 + Math.sin(x * 0.008 + timeSec * 0.8) * 32);
+        ctx.lineTo(x, 105 + Math.sin(x * 0.008 + timeSec * 0.8) * 30);
       }
       ctx.lineTo(w, 260);
       ctx.lineTo(0, 260);
       ctx.closePath();
       ctx.fill();
-
-      // Glacial peaks
-      ctx.fillStyle = biome.parallaxFar;
-      for (let x = p1 - 420; x < w + 420; x += 210) {
-        ctx.beginPath();
-        ctx.moveTo(x, h);
-        ctx.lineTo(x + 105, h - 190);
-        ctx.lineTo(x + 220, h);
-        ctx.closePath();
-        ctx.fill();
-      }
     } else if (biome.id === 'foundry') {
-      // Molten glow at horizon
-      const lavaGlow = ctx.createLinearGradient(0, h - 220, 0, h);
+      const lavaGlow = ctx.createLinearGradient(0, h - 240, 0, h);
       lavaGlow.addColorStop(0, 'rgba(239, 68, 68, 0)');
-      lavaGlow.addColorStop(1, 'rgba(249, 115, 22, 0.35)');
+      lavaGlow.addColorStop(1, 'rgba(249, 115, 22, 0.38)');
       ctx.fillStyle = lavaGlow;
-      ctx.fillRect(0, h - 220, w, 220);
-
-      // Basalt pillars
-      ctx.fillStyle = biome.parallaxFar;
-      for (let x = p1 - 420; x < w + 420; x += 180) {
-        ctx.fillRect(x + 25, 0, 56, h);
-      }
-    } else {
-      // Orbital Station: Planet arc + stars
-      const planetGrad = ctx.createRadialGradient(w * 0.78, h * 0.82, 40, w * 0.78, h * 0.82, 260);
+      ctx.fillRect(0, h - 240, w, 240);
+    } else if (biome.id === 'orbital') {
+      const planetGrad = ctx.createRadialGradient(w * 0.78, h * 0.76, 40, w * 0.78, h * 0.76, 250);
       planetGrad.addColorStop(0, '#312e81');
       planetGrad.addColorStop(0.7, '#1e1b4b');
       planetGrad.addColorStop(0.95, 'rgba(129, 140, 248, 0.38)');
       planetGrad.addColorStop(1, 'rgba(129, 140, 248, 0)');
       ctx.fillStyle = planetGrad;
       ctx.beginPath();
-      ctx.arc(w * 0.78, h * 0.82, 260, 0, Math.PI * 2);
+      ctx.arc(w * 0.78, h * 0.76, 250, 0, Math.PI * 2);
       ctx.fill();
+    }
 
-      // Hull window ribs
-      ctx.fillStyle = biome.parallaxNear;
-      for (let x = p2 - 360; x < w + 360; x += 320) {
-        ctx.fillRect(x, 0, 18, h);
+    // 2. Drifting volumetric sky clouds behind the city skyline
+    this.drawClouds(ctx, w, offsetY, stage, cameraX, timeSec);
+
+    // 3. Far skyline layer (tall modern skyscrapers / glacial ridges)
+    if (biome.id === 'cryo') {
+      const pRidge = -((cameraX * 0.08) % 420);
+      ctx.fillStyle = 'rgba(14, 48, 82, 0.68)';
+      for (let x = pRidge - 420; x < w + 420; x += 210) {
+        ctx.beginPath();
+        ctx.moveTo(x, h);
+        ctx.lineTo(x + 105, baseSkylineY - 255);
+        ctx.lineTo(x + 220, h);
+        ctx.closePath();
+        ctx.fill();
       }
     }
 
-    // Update & render ambient particles
+    this.drawBuildingLayer(
+      ctx,
+      this.farBuildings,
+      w,
+      h,
+      baseSkylineY,
+      cameraX * 0.12,
+      timeSec,
+      biome.parallaxFar,
+      biome.buildingLitColor,
+      0.55
+    );
+
+    // Atmospheric depth mist between far and mid real buildings
+    const mistGrad = ctx.createLinearGradient(0, baseSkylineY - 260, 0, h);
+    mistGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+    mistGrad.addColorStop(0.6, 'rgba(15, 23, 42, 0.16)');
+    mistGrad.addColorStop(1, 'rgba(15, 23, 42, 0.34)');
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(0, baseSkylineY - 260, w, h - (baseSkylineY - 260));
+
+    // 4. Mid architectural layer (real buildings with 2.5D side walls, window grids, spires & stacks)
+    this.drawBuildingLayer(
+      ctx,
+      this.midBuildings,
+      w,
+      h,
+      baseSkylineY + 12,
+      cameraX * 0.24,
+      timeSec,
+      biome.parallaxNear,
+      biome.buildingLitColor,
+      0.92
+    );
+
+    // 5. Biome-specific foreground structural props (cranes / factory gears / girders)
+    const pNear = -((cameraX * 0.36) % 440);
+    if (biome.id === 'construction') {
+      ctx.fillStyle = '#181424';
+      ctx.strokeStyle = '#181424';
+      for (let x = pNear - 440; x < w + 440; x += 440) {
+        // Lattice crane mast
+        ctx.fillRect(x + 70, baseSkylineY - 310, 12, 360);
+        ctx.fillRect(x + 24, baseSkylineY - 296, 215, 9);
+        ctx.fillRect(x + 20, baseSkylineY - 296, 26, 16); // counterweight
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 76, baseSkylineY - 328);
+        ctx.lineTo(x + 225, baseSkylineY - 292);
+        ctx.moveTo(x + 76, baseSkylineY - 328);
+        ctx.lineTo(x + 26, baseSkylineY - 292);
+        ctx.moveTo(x + 195, baseSkylineY - 287);
+        ctx.lineTo(x + 195, baseSkylineY - 235);
+        ctx.stroke();
+      }
+    } else if (biome.id === 'factory') {
+      ctx.fillStyle = 'rgba(22, 29, 38, 0.85)';
+      for (let i = 0; i < 4; i++) {
+        const gx = ((pNear + i * 290 + 160) % (w + 300)) - 100;
+        const gy = 170 + (i % 2) * 110;
+        const r = 68 + (i % 2) * 24;
+        this.drawGear(ctx, gx, gy, r, 10, timeSec * (i % 2 === 0 ? 0.35 : -0.28));
+      }
+    } else if (biome.id === 'orbital') {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      for (let x = pNear - 440; x < w + 440; x += 360) {
+        ctx.fillRect(x, 0, 14, h);
+      }
+    }
+
+    // 6. Ambient drifting motes (dust/steam/snow/ember/stars)
     ctx.fillStyle = biome.particleColor;
     for (let i = 0; i < this.motes.length; i++) {
       const m = this.motes[i];
@@ -440,6 +767,186 @@ export class GameRenderer {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+
+  private drawClouds(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    offsetY: number,
+    stage: StageData,
+    cameraX: number,
+    timeSec: number
+  ): void {
+    const biome = stage.biome;
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      const worldOffset = (c.x + timeSec * c.speed - cameraX * 0.06) % SKYLINE_TILE_W;
+      const cx = worldOffset < -160 ? worldOffset + SKYLINE_TILE_W : worldOffset;
+      if (cx > w + 180) continue;
+      const cy = c.y + offsetY * 0.35;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(c.scale, c.scale);
+
+      // Soft lit top edge
+      ctx.fillStyle = biome.cloudHighlight;
+      ctx.beginPath();
+      for (let p = 0; p < c.puffs.length; p++) {
+        const pf = c.puffs[p];
+        ctx.moveTo(pf.ox + pf.rx, pf.oy - 3);
+        ctx.ellipse(pf.ox, pf.oy - 3, pf.rx, pf.ry, 0, 0, Math.PI * 2);
+      }
+      ctx.fill();
+
+      // Main volumetric cloud body
+      ctx.fillStyle = biome.cloudColor;
+      ctx.beginPath();
+      for (let p = 0; p < c.puffs.length; p++) {
+        const pf = c.puffs[p];
+        ctx.moveTo(pf.ox + pf.rx, pf.oy);
+        ctx.ellipse(pf.ox, pf.oy, pf.rx, pf.ry, 0, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawBuildingLayer(
+    ctx: CanvasRenderingContext2D,
+    buildings: BuildingDef[],
+    viewW: number,
+    viewH: number,
+    baseY: number,
+    scrollX: number,
+    timeSec: number,
+    baseColor: string,
+    _litColor: string,
+    _windowAlpha: number
+  ): void {
+    const startTile = Math.floor(scrollX / SKYLINE_TILE_W) * SKYLINE_TILE_W;
+    const tiles = [startTile - SKYLINE_TILE_W, startTile, startTile + SKYLINE_TILE_W];
+    const cached = buildings === this.farBuildings ? this.farTileCanvas : this.midTileCanvas;
+    const drawTop = baseY - 475;
+
+    for (const tileX of tiles) {
+      const tx = tileX - scrollX;
+      if (tx + SKYLINE_TILE_W < -20 || tx > viewW + 20) continue;
+      if (cached) {
+        ctx.drawImage(cached, tx, drawTop);
+        if (drawTop + VIRTUAL_HEIGHT < viewH) {
+          ctx.fillStyle = baseColor;
+          ctx.fillRect(tx, drawTop + VIRTUAL_HEIGHT, SKYLINE_TILE_W, viewH - (drawTop + VIRTUAL_HEIGHT) + 10);
+        }
+      }
+
+      // Draw only dynamic rooftop beacons and rising steam puffs
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i];
+        const bx = b.x + tx;
+        if (bx + b.w < -20 || bx > viewW + 20) continue;
+        const topY = baseY - b.h;
+        if (b.hasSpire && b.hasBeacon) {
+          const sx = bx + b.w * 0.5;
+          const pulse = 0.45 + 0.55 * Math.sin(timeSec * 3.2 + b.beaconPhase);
+          ctx.fillStyle = `rgba(248, 113, 113, ${pulse.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(sx, topY - 30, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (b.hasSmokestack) {
+          const px = bx + 16;
+          const puffT = (timeSec * 0.45 + b.beaconPhase) % 1;
+          ctx.fillStyle = `rgba(203, 213, 225, ${(0.24 * (1 - puffT)).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(px + 5 + puffT * 18, topY - 40 - puffT * 34, 6 + puffT * 9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  private drawRainWeather(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    offsetY: number,
+    stage: StageData,
+    dt: number
+  ): void {
+    const biome = stage.biome;
+    const count = Math.min(this.rainDrops.length, biome.rainCount);
+    const groundHitY = offsetY + GROUND_Y;
+    const slant = -0.22;
+
+    // Update raindrops & spawn tiny splashes on ground level
+    for (let i = 0; i < count; i++) {
+      const d = this.rainDrops[i];
+      d.x += d.speed * slant * dt;
+      d.y += d.speed * dt;
+      if (d.y > h + 15 || d.x < -30) {
+        if (d.depth === 1 && d.y >= groundHitY && d.y <= groundHitY + 26 && Math.random() < 0.35) {
+          const sp = this.rainSplashes[this.splashCursor];
+          this.splashCursor = (this.splashCursor + 1) % this.rainSplashes.length;
+          sp.active = true;
+          sp.x = d.x;
+          sp.y = groundHitY;
+          sp.life = 0.22;
+          sp.maxLife = 0.22;
+        }
+        d.x = Math.random() * (w + 180);
+        d.y = -20 - Math.random() * 40;
+      }
+    }
+
+    // Batched stroke pass 1 (distant subtle rain)
+    ctx.save();
+    ctx.strokeStyle = biome.rainColor;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+      const d = this.rainDrops[i];
+      if (d.depth !== 0) continue;
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x + d.len * slant, d.y + d.len);
+    }
+    ctx.stroke();
+
+    // Batched stroke pass 2 (foreground crisp rain)
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = 0.78;
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+      const d = this.rainDrops[i];
+      if (d.depth !== 1) continue;
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x + d.len * slant, d.y + d.len);
+    }
+    ctx.stroke();
+
+    // Subtle rain splash crowns
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < this.rainSplashes.length; i++) {
+      const sp = this.rainSplashes[i];
+      if (!sp.active) continue;
+      sp.life -= dt;
+      if (sp.life <= 0) {
+        sp.active = false;
+        continue;
+      }
+      const p = 1 - sp.life / sp.maxLife;
+      ctx.globalAlpha = (1 - p) * 0.65;
+      const spread = 2 + p * 6;
+      const rise = Math.sin(p * Math.PI) * 4;
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y);
+      ctx.lineTo(sp.x - spread, sp.y - rise);
+      ctx.moveTo(sp.x, sp.y);
+      ctx.lineTo(sp.x + spread, sp.y - rise);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawGear(
@@ -563,9 +1070,12 @@ export class GameRenderer {
     ctx.fillStyle = topColor;
     ctx.fillRect(x, y, p.w, 8);
 
-    // Subtle top specular highlight
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    // Subtle top specular highlight + crisp foreground rim against city backdrop
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
     ctx.fillRect(x, y, p.w, 2);
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.72)';
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(x, y, p.w, drawH);
 
     // Biome & kind surface details
     if (p.kind === 'ice') {

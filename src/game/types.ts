@@ -20,6 +20,11 @@ export interface BiomeConfig {
   particleColor: string;
   particleType: 'dust' | 'steam' | 'snow' | 'ember' | 'star';
   hazardGlow: string;
+  cloudColor: string;
+  cloudHighlight: string;
+  rainColor: string;
+  rainCount: number;
+  buildingLitColor: string;
 }
 
 export type PlatformKind =

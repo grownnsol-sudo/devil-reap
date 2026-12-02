@@ -217,15 +217,12 @@ export class GameEngine {
       this.draw(dt);
       const frameCost = performance.now() - frameStart;
       if (!this.running) return;
-      if (frameCost > 10) {
-        window.setTimeout(() => {
-          if (this.running) {
-            this.rafId = requestAnimationFrame(tick);
-          }
-        }, 16);
-      } else {
-        this.rafId = requestAnimationFrame(tick);
-      }
+      const delay = frameCost > 5 ? 24 : 12;
+      window.setTimeout(() => {
+        if (this.running) {
+          this.rafId = requestAnimationFrame(tick);
+        }
+      }, delay);
     };
     this.rafId = requestAnimationFrame(tick);
   }
