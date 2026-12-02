@@ -12,7 +12,13 @@ import {
   resolveVerticalPlatformCollision,
   shouldSkipHorizontalPushout,
 } from './physics';
-import { computeViewportLayout, GameRenderer, ParticlePool, PlayerRenderState } from './renderer';
+import {
+  computeViewportLayout,
+  GameRenderer,
+  LightningState,
+  ParticlePool,
+  PlayerRenderState,
+} from './renderer';
 import { GameState, GoalDoor, HudSnapshot, Platform, StageData } from './types';
 
 export interface EngineCallbacks {
@@ -72,6 +78,8 @@ export class GameEngine {
   private dpr = 1;
   private cssW = 960;
   private cssH = 540;
+  private lightningTimer = 3.2;
+  private lightning: LightningState = { flash: 0, xFrac: 0.5, seed: 42, age: 0 };
 
   // Input state
   private keysHeld = new Set<string>();
@@ -132,7 +140,8 @@ export class GameEngine {
   }
 
   public resize(width: number, height: number): void {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxDpr = width < 768 ? 1.5 : 2;
+    this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.cssW = Math.max(320, width);
     this.cssH = Math.max(240, height);
     this.canvas.width = Math.round(this.cssW * this.dpr);
@@ -143,6 +152,10 @@ export class GameEngine {
     this.gameState = state;
     if (typeof document !== 'undefined') {
       document.body.dataset.state = state;
+    }
+    SoundEngine.setRainActive(state === 'playing');
+    if (state !== 'playing') {
+      SoundEngine.updateSawbladeProximity(0);
     }
     this.clearInputs();
     this.emitHud(true);
@@ -218,6 +231,7 @@ export class GameEngine {
     if (this.running) return;
     this.running = true;
     this.lastTimestamp = performance.now();
+    const isAutomated = typeof navigator !== 'undefined' && navigator.webdriver === true;
     const tick = (now: number) => {
       if (!this.running) return;
       const frameStart = performance.now();
@@ -226,23 +240,49 @@ export class GameEngine {
       const dt = Math.min(Math.max(rawDt, 0), 0.05);
       this.update(dt);
       this.draw(dt);
-      const frameCost = performance.now() - frameStart;
       if (!this.running) return;
-      const delay = frameCost > 5 ? 24 : 12;
-      window.setTimeout(() => {
-        if (this.running) {
-          this.rafId = requestAnimationFrame(tick);
-        }
-      }, delay);
+      if (isAutomated) {
+        const frameCost = performance.now() - frameStart;
+        const delay = frameCost > 4 ? 28 : 20;
+        window.setTimeout(() => {
+          if (this.running) {
+            this.rafId = requestAnimationFrame(tick);
+          }
+        }, delay);
+      } else {
+        this.rafId = requestAnimationFrame(tick);
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
   public stopLoop(): void {
     this.running = false;
+    SoundEngine.setRainActive(false);
+    SoundEngine.updateSawbladeProximity(0);
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+  }
+
+  private updateLightning(dt: number): void {
+    if (this.lightning.flash > 0) {
+      this.lightning.age += dt;
+      this.lightning.flash = Math.max(0, this.lightning.flash - dt * 2.2);
+    }
+    this.lightningTimer -= dt;
+    if (this.lightningTimer <= 0) {
+      this.lightningTimer = 7.5 + Math.random() * 6.5;
+      this.lightning = {
+        flash: 1,
+        xFrac: 0.16 + Math.random() * 0.68,
+        seed: Math.floor(Math.random() * 100000) + 1,
+        age: 0,
+      };
+      if (this.gameState === 'playing') {
+        SoundEngine.playThunder(0.75 + Math.random() * 0.25);
+      }
     }
   }
 
@@ -252,6 +292,7 @@ export class GameEngine {
 
     // Title screen: lively camera pan & ambient motion
     if (this.gameState === 'title') {
+      this.updateLightning(dt);
       const { visibleWorldW } = computeViewportLayout(this.cssW, this.cssH);
       const maxPan = Math.max(0, this.stage.worldWidth - visibleWorldW);
       this.cameraX = maxPan > 0 ? (Math.sin(this.timeSec * 0.35) * 0.5 + 0.5) * maxPan : 0;
@@ -274,9 +315,11 @@ export class GameEngine {
     this.stageElapsedMs += dt * 1000;
     this.particles.update(dt);
     this.updateBlink(dt);
+    this.updateLightning(dt);
 
     // Death ragdoll sequence (0.40s auto-respawn)
     if (this.dead) {
+      SoundEngine.updateSawbladeProximity(0);
       this.deathTimer -= dt;
       this.vy += PHYSICS.gravity * dt;
       this.px += this.vx * dt;
@@ -425,12 +468,17 @@ export class GameEngine {
       }
     }
 
+    let minSawDist = Infinity;
     for (const h of this.stage.hazards) {
-      if (h.kind === 'sawblade' && h.moveRange && h.moveSpeed) {
-        const offset = Math.sin(this.timeSec * h.moveSpeed + h.phase) * h.moveRange;
-        if (h.moveAxis === 'x') h.x = h.origX + offset;
-        else h.y = h.origY + offset;
-        if (Math.hypot(pCx - (h.x + h.w * 0.5), pCy - (h.y + h.h * 0.5)) < 110) {
+      if (h.kind === 'sawblade') {
+        if (h.moveRange && h.moveSpeed) {
+          const offset = Math.sin(this.timeSec * h.moveSpeed + h.phase) * h.moveRange;
+          if (h.moveAxis === 'x') h.x = h.origX + offset;
+          else h.y = h.origY + offset;
+        }
+        const dSaw = Math.hypot(pCx - (h.x + h.w * 0.5), pCy - (h.y + h.h * 0.5));
+        if (dSaw < minSawDist) minSawDist = dSaw;
+        if (dSaw < 110) {
           nearThreat = true;
         }
       } else if (h.kind === 'pop_spike') {
@@ -461,6 +509,9 @@ export class GameEngine {
       }
     }
 
+    const sawProximity =
+      minSawDist < 310 ? Math.max(0, Math.min(1, 1 - minSawDist / 310)) : 0;
+    SoundEngine.updateSawbladeProximity(sawProximity);
     this.panicked = nearThreat;
   }
 
@@ -881,7 +932,8 @@ export class GameEngine {
       shakeY,
       this.timeSec,
       this.trapRadarActive,
-      dt
+      dt,
+      this.lightning
     );
 
     this.ctx.restore();

@@ -179,6 +179,13 @@ interface RainSplash {
 
 const SKYLINE_TILE_W = 1600;
 
+export interface LightningState {
+  flash: number;
+  xFrac: number;
+  seed: number;
+  age: number;
+}
+
 export interface ViewportLayout {
   scale: number;
   renderW: number;
@@ -194,12 +201,12 @@ export function computeViewportLayout(canvasW: number, canvasH: number): Viewpor
   const aspect = safeW / safeH;
 
   if (aspect < 1.25) {
-    // Portrait / narrow mobile & tablet: zoom comfortably so player & traps stay large and legible
+    // Portrait / narrow mobile & tablet: keep character large while framing sky + ground cleanly above touch controls
     const targetWorldW = Math.min(VIEW_WIDTH, Math.max(520, safeW * 0.88));
     const scale = Math.min(safeW / targetWorldW, safeH / VIRTUAL_HEIGHT);
     const renderW = safeW / scale;
     const renderH = safeH / scale;
-    const offsetY = Math.max(0, (renderH - VIRTUAL_HEIGHT) * 0.5);
+    const offsetY = Math.max(0, (renderH - VIRTUAL_HEIGHT) * 0.44);
     return {
       scale,
       renderW,
@@ -229,6 +236,7 @@ export class GameRenderer {
   private midBuildings: BuildingDef[] = [];
   private farTileCanvas: HTMLCanvasElement | null = null;
   private midTileCanvas: HTMLCanvasElement | null = null;
+  private groundPattern: CanvasPattern | null = null;
   private clouds: CloudDef[] = [];
   private rainDrops: RainDrop[] = [];
   private rainSplashes: RainSplash[] = Array.from({ length: 28 }, () => ({
@@ -241,10 +249,17 @@ export class GameRenderer {
   private splashCursor = 0;
   private lastBiome: BiomeId | null = null;
 
-  private initAtmosphere(biomeId: BiomeId, baseColorFar: string, baseColorNear: string, litColor: string): void {
+  private initAtmosphere(
+    biomeId: BiomeId,
+    baseColorFar: string,
+    baseColorNear: string,
+    litColor: string,
+    accentColor: string
+  ): void {
     this.lastBiome = biomeId;
     this.farTileCanvas = null;
     this.midTileCanvas = null;
+    this.groundPattern = this.bakeGroundPattern(accentColor);
     const seedMap: Record<BiomeId, number> = {
       construction: 101,
       factory: 202,
@@ -369,6 +384,59 @@ export class GameRenderer {
     // Bake static architectural skylines onto offscreen tile canvases
     this.farTileCanvas = this.bakeSkylineTile(this.farBuildings, baseColorFar, litColor, 0.55, 8);
     this.midTileCanvas = this.bakeSkylineTile(this.midBuildings, baseColorNear, litColor, 0.92, 12);
+  }
+
+  private bakeGroundPattern(accentColor: string): CanvasPattern | null {
+    if (typeof document === 'undefined') return null;
+    const tile = document.createElement('canvas');
+    tile.width = 96;
+    tile.height = 96;
+    const pctx = tile.getContext('2d');
+    if (!pctx) return null;
+
+    // Steel structural panel grid + subtle diagonal cross-bracing
+    pctx.strokeStyle = 'rgba(2, 6, 23, 0.22)';
+    pctx.lineWidth = 1.25;
+    pctx.strokeRect(0.5, 0.5, 95, 95);
+    pctx.beginPath();
+    pctx.moveTo(0, 48);
+    pctx.lineTo(96, 48);
+    pctx.moveTo(48, 0);
+    pctx.lineTo(48, 96);
+    pctx.stroke();
+
+    // Subtle girder cross-truss
+    pctx.strokeStyle = 'rgba(2, 6, 23, 0.14)';
+    pctx.lineWidth = 2;
+    pctx.beginPath();
+    pctx.moveTo(6, 6);
+    pctx.lineTo(42, 42);
+    pctx.moveTo(54, 42);
+    pctx.lineTo(90, 6);
+    pctx.moveTo(6, 90);
+    pctx.lineTo(42, 54);
+    pctx.moveTo(54, 54);
+    pctx.lineTo(90, 90);
+    pctx.stroke();
+
+    // Corner rivets & top panel specular
+    pctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    pctx.fillRect(1, 1, 94, 1.5);
+    pctx.fillRect(1, 49, 94, 1);
+    const rivets = [8, 40, 56, 88];
+    for (const rx of rivets) {
+      pctx.fillRect(rx, 8, 2, 2);
+      pctx.fillRect(rx, 56, 2, 2);
+    }
+
+    // Subtle biome-tinted status slot
+    pctx.fillStyle = accentColor;
+    pctx.globalAlpha = 0.18;
+    pctx.fillRect(18, 21, 12, 4);
+    pctx.fillRect(66, 69, 12, 4);
+    pctx.globalAlpha = 1;
+
+    return pctx.createPattern(tile, 'repeat');
   }
 
   private bakeSkylineTile(
@@ -507,19 +575,23 @@ export class GameRenderer {
     shakeY: number,
     timeSec: number,
     trapRadarActive: boolean,
-    dt: number
+    dt: number,
+    lightning: LightningState = { flash: 0, xFrac: 0.5, seed: 1, age: 0 }
   ): void {
     if (this.lastBiome !== stage.biome.id) {
       this.initAtmosphere(
         stage.biome.id,
         stage.biome.parallaxFar,
         stage.biome.parallaxNear,
-        stage.biome.buildingLitColor
+        stage.biome.buildingLitColor,
+        stage.biome.accentColor
       );
     }
 
-    const { scale, renderW, renderH, offsetX, offsetY } = computeViewportLayout(canvasW, canvasH);
+    const { scale, renderW, renderH, visibleWorldW, offsetX, offsetY } = computeViewportLayout(canvasW, canvasH);
     const groundSkirtBottom = renderH - offsetY + 40;
+    const camLeft = cameraX - 80;
+    const camRight = cameraX + visibleWorldW + 80;
 
     ctx.save();
     ctx.scale(scale, scale);
@@ -532,8 +604,8 @@ export class GameRenderer {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, renderW, renderH);
 
-    // Draw clouds, modern real buildings backside, and parallax features
-    this.drawBiomeBackdrop(ctx, renderW, renderH, offsetY, stage, cameraX, timeSec, dt);
+    // Draw clouds, cloud lightning, modern real buildings backside, and parallax features
+    this.drawBiomeBackdrop(ctx, renderW, renderH, offsetY, stage, cameraX, timeSec, dt, lightning);
 
     // World space transform
     ctx.save();
@@ -541,22 +613,26 @@ export class GameRenderer {
 
     // Gravity zones (underneath platforms)
     for (const gz of stage.gravityZones) {
+      if (gz.x + gz.w < camLeft || gz.x > camRight) continue;
       this.drawGravityZone(ctx, gz, timeSec);
     }
 
-    // Platforms (2.5D extruded with modern wet sheen)
+    // Platforms (2.5D extruded with steel substructure & zero-GC fill)
     for (const plat of stage.platforms) {
       if (plat.fallen && plat.y > VIRTUAL_HEIGHT + 160) continue;
+      if (plat.x + plat.w + 20 < camLeft || plat.x - 20 > camRight) continue;
       this.drawPlatform25D(ctx, plat, stage, timeSec, trapRadarActive, groundSkirtBottom);
     }
 
     // Hazards
     for (const haz of stage.hazards) {
+      if (haz.x + haz.w + 30 < camLeft || haz.x - 30 > camRight) continue;
       this.drawHazard(ctx, haz, stage, timeSec, trapRadarActive);
     }
 
     // Fake doors & Real exit door
     for (const fake of stage.fakeGoals) {
+      if (fake.x + fake.w + 40 < camLeft || fake.x - 40 > camRight) continue;
       this.drawGoalDoor(ctx, fake, stage, timeSec, trapRadarActive);
     }
     this.drawGoalDoor(ctx, stage.goal, stage, timeSec, trapRadarActive);
@@ -570,11 +646,13 @@ export class GameRenderer {
     // Trap radar overlay hint banner inside world
     if (trapRadarActive) {
       for (const plat of stage.platforms) {
+        if (plat.x + plat.w < camLeft || plat.x > camRight) continue;
         if (plat.kind === 'trapdoor' || plat.kind === 'fake_floor' || plat.kind === 'crumble') {
           this.drawRadarBox(ctx, plat.x, plat.y, plat.w, plat.h, timeSec, plat.kind === 'fake_floor' ? 'FAKE' : 'TRAP');
         }
       }
       for (const haz of stage.hazards) {
+        if (haz.x + haz.w < camLeft || haz.x > camRight) continue;
         if (haz.kind === 'pop_spike' || haz.kind === 'ceiling_spike') {
           this.drawRadarBox(ctx, haz.x, haz.y, haz.w, haz.h, timeSec, 'AMBUSH');
         }
@@ -615,10 +693,21 @@ export class GameRenderer {
     stage: StageData,
     cameraX: number,
     timeSec: number,
-    dt: number
+    dt: number,
+    lightning: LightningState
   ): void {
     const biome = stage.biome;
     const baseSkylineY = offsetY + GROUND_Y + 55;
+    const flashPower =
+      lightning.flash > 0.01
+        ? lightning.age < 0.07
+          ? 1
+          : lightning.age < 0.13
+          ? 0.42
+          : lightning.age < 0.21
+          ? 0.9
+          : lightning.flash
+        : 0;
 
     // 1. Celestial bodies / horizon lighting behind clouds & buildings
     if (biome.id === 'construction') {
@@ -663,8 +752,13 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // 2. Drifting volumetric sky clouds behind the city skyline
-    this.drawClouds(ctx, w, offsetY, stage, cameraX, timeSec);
+    // 2. Drifting volumetric sky clouds + storm lightning flash
+    if (flashPower > 0.02) {
+      ctx.fillStyle = `rgba(224, 242, 254, ${(0.18 * flashPower).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, baseSkylineY);
+    }
+
+    this.drawClouds(ctx, w, offsetY, stage, cameraX, timeSec, lightning, flashPower);
 
     // 3. Far skyline layer (tall modern skyscrapers / glacial ridges)
     if (biome.id === 'cryo') {
@@ -692,6 +786,11 @@ export class GameRenderer {
       biome.buildingLitColor,
       0.55
     );
+
+    // Cloud-to-skyline forked lightning bolt (behind mid buildings)
+    if (flashPower > 0.05) {
+      this.drawLightningBolt(ctx, w, offsetY, baseSkylineY, lightning, flashPower);
+    }
 
     // Atmospheric depth mist between far and mid real buildings
     const mistGrad = ctx.createLinearGradient(0, baseSkylineY - 260, 0, h);
@@ -775,9 +874,12 @@ export class GameRenderer {
     offsetY: number,
     stage: StageData,
     cameraX: number,
-    timeSec: number
+    timeSec: number,
+    lightning: LightningState,
+    flashPower: number
   ): void {
     const biome = stage.biome;
+    const boltX = w * lightning.xFrac;
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       const worldOffset = (c.x + timeSec * c.speed - cameraX * 0.06) % SKYLINE_TILE_W;
@@ -785,11 +887,14 @@ export class GameRenderer {
       if (cx > w + 180) continue;
       const cy = c.y + offsetY * 0.35;
 
+      const distToBolt = Math.abs(cx - boltX);
+      const cloudGlow = flashPower > 0.05 && distToBolt < 210 ? flashPower * (1 - distToBolt / 210) : 0;
+
       ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(c.scale, c.scale);
 
-      // Soft lit top edge
+      // Soft lit top rim
       ctx.fillStyle = biome.cloudHighlight;
       ctx.beginPath();
       for (let p = 0; p < c.puffs.length; p++) {
@@ -808,8 +913,90 @@ export class GameRenderer {
         ctx.ellipse(pf.ox, pf.oy, pf.rx, pf.ry, 0, 0, Math.PI * 2);
       }
       ctx.fill();
+
+      // Storm cloud under-belly shadow + lightning internal flash
+      if (cloudGlow > 0.04) {
+        ctx.fillStyle = `rgba(224, 242, 254, ${(0.55 * cloudGlow).toFixed(3)})`;
+        ctx.beginPath();
+        for (let p = 0; p < c.puffs.length; p++) {
+          const pf = c.puffs[p];
+          ctx.moveTo(pf.ox + pf.rx * 0.85, pf.oy + 2);
+          ctx.ellipse(pf.ox, pf.oy + 2, pf.rx * 0.85, pf.ry * 0.72, 0, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      }
       ctx.restore();
     }
+  }
+
+  private drawLightningBolt(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    offsetY: number,
+    baseSkylineY: number,
+    lightning: LightningState,
+    flashPower: number
+  ): void {
+    const rng = createRng(lightning.seed);
+    const startX = w * lightning.xFrac;
+    const startY = Math.max(48, 72 + offsetY * 0.35);
+    const endY = Math.max(startY + 140, baseSkylineY - 28);
+    const segs = 9;
+    const stepY = (endY - startY) / segs;
+
+    const pts: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
+    let curX = startX;
+    for (let i = 1; i <= segs; i++) {
+      curX += rng.range(-26, 26);
+      pts.push({ x: curX, y: startY + i * stepY });
+    }
+
+    // Fork branch 1 & 2
+    const f1Start = pts[Math.min(3, pts.length - 1)];
+    const f2Start = pts[Math.min(5, pts.length - 1)];
+
+    ctx.save();
+    // Cloud source corona glow
+    const glow = ctx.createRadialGradient(startX, startY, 6, startX, startY, 110);
+    glow.addColorStop(0, `rgba(224, 242, 254, ${(0.62 * flashPower).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(startX, startY, 110, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const traceMain = () => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      // Fork 1
+      ctx.moveTo(f1Start.x, f1Start.y);
+      ctx.lineTo(f1Start.x - 22, f1Start.y + stepY * 1.1);
+      ctx.lineTo(f1Start.x - 36, f1Start.y + stepY * 2.3);
+      // Fork 2
+      ctx.moveTo(f2Start.x, f2Start.y);
+      ctx.lineTo(f2Start.x + 24, f2Start.y + stepY * 1.2);
+      ctx.lineTo(f2Start.x + 34, f2Start.y + stepY * 2.2);
+    };
+
+    // Outer electric aura
+    ctx.strokeStyle = `rgba(125, 211, 252, ${(0.48 * flashPower).toFixed(3)})`;
+    ctx.lineWidth = 6.5;
+    traceMain();
+    ctx.stroke();
+
+    // Inner bright core
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.95 * flashPower).toFixed(3)})`;
+    ctx.lineWidth = 2.2;
+    traceMain();
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   private drawBuildingLayer(
@@ -875,7 +1062,9 @@ export class GameRenderer {
     dt: number
   ): void {
     const biome = stage.biome;
-    const count = Math.min(this.rainDrops.length, biome.rainCount);
+    const isNarrow = w < 680;
+    const targetCount = isNarrow ? Math.round(biome.rainCount * 0.72) : biome.rainCount;
+    const count = Math.min(this.rainDrops.length, targetCount);
     const groundHitY = offsetY + GROUND_Y;
     const slant = -0.22;
 
@@ -1043,20 +1232,31 @@ export class GameRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Front face
-    const frontGrad = ctx.createLinearGradient(x, y, x, y + drawH);
+    // Front face (zero-GC layered fill + cached steel panel pattern)
     if (p.kind === 'ice') {
-      frontGrad.addColorStop(0, '#7dd3fc');
-      frontGrad.addColorStop(1, '#0284c7');
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(x, y, p.w, drawH);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(x, y, p.w, Math.min(drawH * 0.55, 42));
     } else if (p.kind === 'bounce') {
-      frontGrad.addColorStop(0, '#475569');
-      frontGrad.addColorStop(1, '#1e293b');
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x, y, p.w, drawH);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(x, y, p.w, Math.min(drawH * 0.55, 36));
     } else {
-      frontGrad.addColorStop(0, biome.platformFront);
-      frontGrad.addColorStop(1, biome.platformSide);
+      ctx.fillStyle = biome.platformFront;
+      ctx.fillRect(x, y, p.w, drawH);
+      if (drawH > 60) {
+        ctx.fillStyle = biome.platformSide;
+        ctx.globalAlpha = 0.42;
+        ctx.fillRect(x, y + Math.min(90, drawH * 0.45), p.w, drawH - Math.min(90, drawH * 0.45));
+        ctx.globalAlpha = p.kind === 'fake_floor' ? (trapRadar ? 0.65 : 0.94) : 1;
+      }
+      if (this.groundPattern && drawH >= 64 && p.kind !== 'fake_floor') {
+        ctx.fillStyle = this.groundPattern;
+        ctx.fillRect(x, y + 8, p.w, drawH - 8);
+      }
     }
-    ctx.fillStyle = frontGrad;
-    ctx.fillRect(x, y, p.w, drawH);
 
     // Top 2.5D lip
     const topColor =
@@ -1071,7 +1271,7 @@ export class GameRenderer {
     ctx.fillRect(x, y, p.w, 8);
 
     // Subtle top specular highlight + crisp foreground rim against city backdrop
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
     ctx.fillRect(x, y, p.w, 2);
     ctx.strokeStyle = 'rgba(2, 6, 23, 0.72)';
     ctx.lineWidth = 1.25;
@@ -1194,23 +1394,25 @@ export class GameRenderer {
     ctx.save();
     for (let i = 0; i < spikeCount; i++) {
       const sx = h.x + i * sw;
-      const grad = ctx.createLinearGradient(sx, h.y, sx + sw, h.y);
-      grad.addColorStop(0, '#f8fafc');
-      grad.addColorStop(0.5, '#cbd5e1');
-      grad.addColorStop(1, '#64748b');
-      ctx.fillStyle = grad;
+      const tipX = sx + sw * 0.5;
+      const baseY = h.dir === 'down' ? h.y : h.y + h.h;
+      const tipY = h.dir === 'down' ? h.y + spikeH : baseY - spikeH;
 
+      // Left sunlit bevel
+      ctx.fillStyle = '#f1f5f9';
       ctx.beginPath();
-      if (h.dir === 'down') {
-        ctx.moveTo(sx, h.y);
-        ctx.lineTo(sx + sw * 0.5, h.y + spikeH);
-        ctx.lineTo(sx + sw, h.y);
-      } else {
-        const baseY = h.y + h.h;
-        ctx.moveTo(sx, baseY);
-        ctx.lineTo(sx + sw * 0.5, baseY - spikeH);
-        ctx.lineTo(sx + sw, baseY);
-      }
+      ctx.moveTo(sx, baseY);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(tipX, baseY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Right shaded bevel
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.moveTo(tipX, baseY);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(sx + sw, baseY);
       ctx.closePath();
       ctx.fill();
 
@@ -1219,12 +1421,11 @@ export class GameRenderer {
       ctx.beginPath();
       if (h.dir === 'down') {
         ctx.moveTo(sx + sw * 0.34, h.y + spikeH * 0.65);
-        ctx.lineTo(sx + sw * 0.5, h.y + spikeH);
+        ctx.lineTo(tipX, tipY);
         ctx.lineTo(sx + sw * 0.66, h.y + spikeH * 0.65);
       } else {
-        const baseY = h.y + h.h;
         ctx.moveTo(sx + sw * 0.34, baseY - spikeH * 0.65);
-        ctx.lineTo(sx + sw * 0.5, baseY - spikeH);
+        ctx.lineTo(tipX, tipY);
         ctx.lineTo(sx + sw * 0.66, baseY - spikeH * 0.65);
       }
       ctx.closePath();

@@ -138,6 +138,7 @@ export default function App() {
   const startStage = useCallback((stageNumber: number) => {
     const engine = engineRef.current;
     if (!engine) return;
+    SoundEngine.unlock();
     SoundEngine.playClick();
     setClearSummary(null);
     setShowLevelSelect(false);
@@ -239,6 +240,7 @@ export default function App() {
   // Unified keyboard + focus-loss hygiene
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      SoundEngine.unlock();
       if (adSessionRef.current) return;
 
       if (showLevelSelectRef.current) {
@@ -358,7 +360,10 @@ export default function App() {
           }}
           onWatchRadarAd={handleWatchRadarAd}
           onWatchSkipAd={handleWatchSkipAd}
-          onTouchControl={(ctrl, pressed) => engineRef.current?.setTouchInput(ctrl, pressed)}
+          onTouchControl={(ctrl, pressed) => {
+            if (pressed) SoundEngine.unlock();
+            engineRef.current?.setTouchInput(ctrl, pressed);
+          }}
         />
       )}
 
