@@ -1,11 +1,27 @@
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type BiomeId = 'construction' | 'factory' | 'cryo' | 'foundry' | 'orbital';
+export type ChapterId =
+  | 'city_rain'
+  | 'alpine_wind'
+  | 'desert_sands'
+  | 'glacier_ice'
+  | 'volcano_lava'
+  | 'orbital_space';
 
-export interface BiomeConfig {
-  id: BiomeId;
+export type BiomeId = ChapterId;
+
+export type WeatherKind = 'rain' | 'wind_leaves' | 'sandstorm' | 'snow' | 'embers' | 'stars';
+
+export interface ChapterConfig {
+  chapterNumber: number; // 1..6
+  id: ChapterId;
   name: string;
-  stageRange: [number, number];
+  tagline: string;
+  stageCount: number; // 10 stages per chapter
+  requiredStars: number; // total stars required to unlock this chapter
+  signatureHurdles: string[];
+  weatherKind: WeatherKind;
+  hasLightning: boolean;
   skyTop: string;
   skyMid: string;
   skyBottom: string;
@@ -18,14 +34,15 @@ export interface BiomeConfig {
   platformAccent: string;
   accentColor: string;
   particleColor: string;
-  particleType: 'dust' | 'steam' | 'snow' | 'ember' | 'star';
   hazardGlow: string;
   cloudColor: string;
   cloudHighlight: string;
-  rainColor: string;
-  rainCount: number;
+  weatherColor: string;
+  weatherCount: number;
   buildingLitColor: string;
 }
+
+export type BiomeConfig = ChapterConfig;
 
 export type PlatformKind =
   | 'solid'
@@ -34,7 +51,9 @@ export type PlatformKind =
   | 'ice'
   | 'bounce'
   | 'moving'
-  | 'crumble';
+  | 'crumble'
+  | 'quicksand'
+  | 'mystery';
 
 export interface Platform {
   id: string;
@@ -60,6 +79,32 @@ export interface Platform {
   vx: number;
   fallen: boolean;
   phase: number;
+  used?: boolean;
+  bumpOffset?: number;
+}
+
+export interface Coin {
+  id: string;
+  x: number;
+  y: number;
+  origY: number;
+  collected: boolean;
+  phase: number;
+  vy?: number;
+  popTimer?: number;
+}
+
+export interface PatrolCritter {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  minX: number;
+  maxX: number;
+  vx: number;
+  squashed: boolean;
+  squashTimer: number;
 }
 
 export type HazardKind =
@@ -67,6 +112,8 @@ export type HazardKind =
   | 'ceiling_spike'
   | 'pop_spike'
   | 'sawblade'
+  | 'icicle'
+  | 'geyser'
   | 'pit_lava';
 
 export interface Hazard {
@@ -81,6 +128,7 @@ export interface Hazard {
   moveAxis?: 'x' | 'y';
   moveRange?: number;
   moveSpeed?: number;
+  cycleDuration?: number; // for timed geysers
   // Runtime mutable state
   origX: number;
   origY: number;
@@ -90,6 +138,7 @@ export interface Hazard {
   extendProgress: number; // 0 = hidden, 1 = extended
   angle: number;
   phase: number;
+  landed?: boolean;
 }
 
 export interface GravityZone {
@@ -99,6 +148,17 @@ export interface GravityZone {
   w: number;
   h: number;
   gravityScale: number; // e.g., -1 for reverse gravity
+}
+
+export interface WindZone {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  forceX: number; // horizontal acceleration (px/s^2)
+  forceY: number; // optional subtle updraft (px/s^2)
+  pulsing?: boolean;
 }
 
 export interface GoalDoor {
@@ -118,19 +178,52 @@ export interface GoalDoor {
   isFake?: boolean;
 }
 
+export interface WarpPipe {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: 'entry' | 'exit' | 'decor';
+  colorScheme?: 'emerald' | 'gold' | 'violet';
+  destX?: number;
+  destY?: number;
+}
+
+export type BonusTheme = 'crystal_cavern' | 'gold_vault' | 'starlight_bunker';
+
+export interface BonusRoomData {
+  theme: BonusTheme;
+  title: string;
+  worldWidth: number;
+  spawn: { x: number; y: number };
+  platforms: Platform[];
+  coins: Coin[];
+  critters: PatrolCritter[];
+  pipes: WarpPipe[];
+}
+
 export interface StageData {
-  stageNumber: number;
+  stageNumber: number; // Global 1..60
+  chapterNumber: number; // 1..6
+  stageInChapter: number; // 1..10
   title: string;
   subtitle: string;
-  biome: BiomeConfig;
+  biome: ChapterConfig;
   worldWidth: number;
   worldHeight: number;
   spawn: { x: number; y: number };
+  checkpoint?: { x: number; y: number };
   platforms: Platform[];
+  pipes: WarpPipe[];
   hazards: Hazard[];
+  coins: Coin[];
+  critters: PatrolCritter[];
   gravityZones: GravityZone[];
+  windZones: WindZone[];
   goal: GoalDoor;
   fakeGoals: GoalDoor[];
+  bonusRoom?: BonusRoomData;
   hasTrapPrank: boolean;
 }
 
@@ -141,25 +234,45 @@ export interface StageRecord {
 }
 
 export interface SaveData {
-  highestUnlocked: number;
   currentStage: number;
   totalDeaths: number;
   muted: boolean;
+  musicEnabled: boolean;
+  soundEnabled: boolean;
   stageStats: Record<number, StageRecord>;
+}
+
+export interface ChapterProgress {
+  chapter: ChapterConfig;
+  unlocked: boolean;
+  starsEarned: number;
+  maxStars: number;
+  stagesCleared: number;
+  highestPlayableStage: number;
 }
 
 export interface HudSnapshot {
   gameState: GameState;
   stageNumber: number;
+  chapterNumber: number;
+  stageInChapter: number;
+  stageCountInChapter: number;
   stageTitle: string;
   biomeName: string;
-  biomeId: BiomeId;
+  biomeId: ChapterId;
   stageDeaths: number;
   totalDeaths: number;
+  totalStars: number;
+  coinsCollected: number;
+  totalCoins: number;
   elapsedMs: number;
   trapRadarActive: boolean;
   skipHighlighted: boolean;
-  highestUnlocked: number;
+  inBonusRoom: boolean;
+  bonusRoomTitle: string | null;
+  onEntryPipe: boolean;
+  checkpointReached: boolean;
+  nextChapterRequiredStars: number | null;
   lastClearStats: {
     stageNumber: number;
     timeMs: number;

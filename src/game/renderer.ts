@@ -1,6 +1,25 @@
 import { GROUND_Y, PLAYER_H, PLAYER_W, VIEW_WIDTH, VIRTUAL_HEIGHT } from './levelGenerator';
 import { createRng } from './prng';
-import { BiomeId, GoalDoor, GravityZone, Hazard, Platform, StageData } from './types';
+import {
+  BonusRoomData,
+  ChapterConfig,
+  ChapterId,
+  Coin,
+  GoalDoor,
+  GravityZone,
+  Hazard,
+  PatrolCritter,
+  Platform,
+  StageData,
+  WarpPipe,
+  WindZone,
+} from './types';
+
+export interface RenderOptions {
+  inBonusRoom?: boolean;
+  checkpointReached?: boolean;
+  onEntryPipe?: boolean;
+}
 
 export interface PlayerRenderState {
   x: number;
@@ -9,6 +28,7 @@ export interface PlayerRenderState {
   vy: number;
   facing: 1 | -1;
   grounded: boolean;
+  inQuicksand: boolean;
   gravityDir: 1 | -1;
   scaleX: number;
   scaleY: number;
@@ -37,7 +57,7 @@ export class ParticlePool {
   public readonly items: Particle[];
   private cursor = 0;
 
-  constructor(capacity = 180) {
+  constructor(capacity = 140) {
     this.items = Array.from({ length: capacity }, () => ({
       active: false,
       x: 0,
@@ -128,29 +148,8 @@ interface AmbientMote {
   y: number;
   vx: number;
   vy: number;
-  r: number;
+  size: number;
   alpha: number;
-}
-
-interface BuildingWindowGrid {
-  cols: number;
-  rows: number;
-  litMask: boolean[];
-}
-
-interface BuildingDef {
-  x: number;
-  w: number;
-  h: number;
-  layer: 'far' | 'mid';
-  style: 'skyscraper' | 'stepped' | 'slanted' | 'warehouse' | 'dome';
-  hasSpire: boolean;
-  hasBeacon: boolean;
-  hasWaterTank: boolean;
-  hasSmokestack: boolean;
-  beaconPhase: number;
-  shadeDelta: number;
-  windows: BuildingWindowGrid;
 }
 
 interface CloudDef {
@@ -158,10 +157,10 @@ interface CloudDef {
   y: number;
   scale: number;
   speed: number;
-  puffs: Array<{ ox: number; oy: number; rx: number; ry: number }>;
+  spriteIdx: number;
 }
 
-interface RainDrop {
+interface WeatherParticle {
   x: number;
   y: number;
   len: number;
@@ -169,12 +168,13 @@ interface RainDrop {
   depth: 0 | 1;
 }
 
-interface RainSplash {
-  active: boolean;
+interface DynamicRoofProp {
   x: number;
-  y: number;
-  life: number;
-  maxLife: number;
+  topY: number;
+  w: number;
+  phase: number;
+  hasBeacon: boolean;
+  hasSmoke: boolean;
 }
 
 const SKYLINE_TILE_W = 1600;
@@ -201,7 +201,6 @@ export function computeViewportLayout(canvasW: number, canvasH: number): Viewpor
   const aspect = safeW / safeH;
 
   if (aspect < 1.25) {
-    // Portrait / narrow mobile & tablet: keep character large while framing sky + ground cleanly above touch controls
     const targetWorldW = Math.min(VIEW_WIDTH, Math.max(520, safeW * 0.88));
     const scale = Math.min(safeW / targetWorldW, safeH / VIRTUAL_HEIGHT);
     const renderW = safeW / scale;
@@ -231,162 +230,209 @@ export function computeViewportLayout(canvasW: number, canvasH: number): Viewpor
 }
 
 export class GameRenderer {
-  private motes: AmbientMote[] = [];
-  private farBuildings: BuildingDef[] = [];
-  private midBuildings: BuildingDef[] = [];
+  private lastChapterId: ChapterId | null = null;
+  private skyBgCanvas: HTMLCanvasElement | null = null;
+  private skyCacheKey = '';
   private farTileCanvas: HTMLCanvasElement | null = null;
   private midTileCanvas: HTMLCanvasElement | null = null;
+  private cloudSprites: HTMLCanvasElement[] = [];
   private groundPattern: CanvasPattern | null = null;
+  private normalDoorSprite: HTMLCanvasElement | null = null;
+  private fakeDoorSprite: HTMLCanvasElement | null = null;
+  private warmGlowSprite: HTMLCanvasElement | null = null;
+
+  private motes: AmbientMote[] = [];
   private clouds: CloudDef[] = [];
-  private rainDrops: RainDrop[] = [];
-  private rainSplashes: RainSplash[] = Array.from({ length: 28 }, () => ({
-    active: false,
-    x: 0,
-    y: 0,
-    life: 0,
-    maxLife: 0.25,
-  }));
-  private splashCursor = 0;
-  private lastBiome: BiomeId | null = null;
+  private weatherDrops: WeatherParticle[] = [];
+  private roofProps: DynamicRoofProp[] = [];
 
-  private initAtmosphere(
-    biomeId: BiomeId,
-    baseColorFar: string,
-    baseColorNear: string,
-    litColor: string,
-    accentColor: string
-  ): void {
-    this.lastBiome = biomeId;
-    this.farTileCanvas = null;
-    this.midTileCanvas = null;
-    this.groundPattern = this.bakeGroundPattern(accentColor);
-    const seedMap: Record<BiomeId, number> = {
-      construction: 101,
-      factory: 202,
-      cryo: 303,
-      foundry: 404,
-      orbital: 505,
+  private initChapterAssets(chapter: ChapterConfig): void {
+    this.lastChapterId = chapter.id;
+    this.skyCacheKey = '';
+    this.skyBgCanvas = null;
+    this.groundPattern = this.bakeGroundPattern(chapter);
+    this.cloudSprites = this.bakeCloudSprites(chapter);
+    if (!this.normalDoorSprite) {
+      this.normalDoorSprite = this.bakeDoorSprite(false);
+      this.fakeDoorSprite = this.bakeDoorSprite(true);
+      this.warmGlowSprite = this.bakeGlowSprite();
+    }
+
+    const seedMap: Record<ChapterId, number> = {
+      city_rain: 101,
+      alpine_wind: 202,
+      desert_sands: 303,
+      glacier_ice: 404,
+      volcano_lava: 505,
+      orbital_space: 606,
     };
-    const rng = createRng(seedMap[biomeId]);
+    const rng = createRng(seedMap[chapter.id]);
 
-    this.motes = Array.from({ length: 42 }, () => ({
+    this.motes = Array.from({ length: 28 }, () => ({
       x: rng.range(0, VIEW_WIDTH),
       y: rng.range(0, VIRTUAL_HEIGHT),
       vx:
-        biomeId === 'cryo'
-          ? rng.range(-18, 18)
-          : biomeId === 'foundry'
-          ? rng.range(-14, 14)
-          : rng.range(-10, 10),
+        chapter.id === 'alpine_wind' || chapter.id === 'desert_sands'
+          ? rng.range(45, 110)
+          : rng.range(-12, 12),
       vy:
-        biomeId === 'cryo'
-          ? rng.range(26, 62)
-          : biomeId === 'foundry' || biomeId === 'factory'
-          ? -rng.range(20, 52)
+        chapter.id === 'glacier_ice'
+          ? rng.range(24, 52)
+          : chapter.id === 'volcano_lava'
+          ? -rng.range(28, 60)
           : rng.range(-6, 6),
-      r: biomeId === 'orbital' ? rng.range(0.9, 2.4) : rng.range(1.4, 3.6),
-      alpha: rng.range(0.25, 0.85),
+      size: chapter.id === 'orbital_space' ? rng.range(1.5, 2.8) : rng.range(2, 4),
+      alpha: rng.range(0.35, 0.85),
     }));
 
-    // Generate Far & Mid realistic architectural skylines across repeating tile
-    this.farBuildings = [];
-    this.midBuildings = [];
-
-    let fx = 0;
-    while (fx < SKYLINE_TILE_W) {
-      const w = rng.int(58, 118);
-      const h = rng.int(165, 340);
-      const cols = Math.max(2, Math.floor((w - 14) / 14));
-      const rows = Math.max(4, Math.floor((h - 28) / 16));
-      const litMask: boolean[] = [];
-      for (let i = 0; i < cols * rows; i++) {
-        litMask.push(rng.chance(0.32));
-      }
-      const styles: BuildingDef['style'][] =
-        biomeId === 'factory'
-          ? ['warehouse', 'stepped', 'skyscraper']
-          : biomeId === 'cryo'
-          ? ['dome', 'slanted', 'stepped']
-          : ['skyscraper', 'stepped', 'slanted'];
-      this.farBuildings.push({
-        x: fx,
-        w,
-        h,
-        layer: 'far',
-        style: rng.pick(styles),
-        hasSpire: rng.chance(0.38),
-        hasBeacon: rng.chance(0.45),
-        hasWaterTank: false,
-        hasSmokestack: biomeId === 'factory' || biomeId === 'foundry' ? rng.chance(0.4) : false,
-        beaconPhase: rng.range(0, Math.PI * 2),
-        shadeDelta: rng.range(0, 1),
-        windows: { cols, rows, litMask },
-      });
-      fx += w + rng.int(4, 18);
-    }
-
-    let mx = 0;
-    while (mx < SKYLINE_TILE_W) {
-      const w = rng.int(72, 140);
-      const h = rng.int(115, 255);
-      const cols = Math.max(3, Math.floor((w - 16) / 16));
-      const rows = Math.max(3, Math.floor((h - 24) / 18));
-      const litMask: boolean[] = [];
-      for (let i = 0; i < cols * rows; i++) {
-        litMask.push(rng.chance(0.42));
-      }
-      const styles: BuildingDef['style'][] =
-        biomeId === 'factory' || biomeId === 'foundry'
-          ? ['warehouse', 'stepped', 'skyscraper']
-          : biomeId === 'cryo'
-          ? ['dome', 'stepped', 'slanted']
-          : ['skyscraper', 'stepped', 'slanted'];
-      this.midBuildings.push({
-        x: mx,
-        w,
-        h,
-        layer: 'mid',
-        style: rng.pick(styles),
-        hasSpire: rng.chance(0.22),
-        hasBeacon: rng.chance(0.35),
-        hasWaterTank: biomeId === 'construction' && rng.chance(0.32),
-        hasSmokestack: (biomeId === 'factory' || biomeId === 'foundry') && rng.chance(0.5),
-        beaconPhase: rng.range(0, Math.PI * 2),
-        shadeDelta: rng.range(0, 1),
-        windows: { cols, rows, litMask },
-      });
-      mx += w + rng.int(10, 32);
-    }
-
-    // Generate drifting layered sky clouds
-    this.clouds = Array.from({ length: 10 }, (_, idx) => ({
-      x: (idx / 10) * SKYLINE_TILE_W + rng.range(-30, 30),
-      y: rng.range(42, 165),
-      scale: rng.range(0.75, 1.35),
-      speed: rng.range(9, 22),
-      puffs: [
-        { ox: -34, oy: 6, rx: 28, ry: 15 },
-        { ox: -10, oy: -4, rx: 34, ry: 20 },
-        { ox: 20, oy: 0, rx: 30, ry: 17 },
-        { ox: 44, oy: 7, rx: 22, ry: 13 },
-      ],
+    this.clouds = Array.from({ length: 7 }, (_, idx) => ({
+      x: (idx / 7) * SKYLINE_TILE_W + rng.range(-25, 25),
+      y: rng.range(40, 145),
+      scale: rng.range(0.8, 1.25),
+      speed: chapter.id === 'alpine_wind' ? rng.range(26, 46) : rng.range(8, 18),
+      spriteIdx: idx % 3,
     }));
 
-    // Initialize pooled raindrops
-    this.rainDrops = Array.from({ length: 135 }, (_, i) => ({
+    this.weatherDrops = Array.from({ length: 90 }, (_, i) => ({
       x: rng.range(0, VIEW_WIDTH + 180),
       y: rng.range(0, VIRTUAL_HEIGHT),
-      len: i % 3 === 0 ? rng.range(16, 24) : rng.range(10, 15),
-      speed: i % 3 === 0 ? rng.range(620, 760) : rng.range(460, 580),
+      len: i % 3 === 0 ? rng.range(16, 24) : rng.range(10, 16),
+      speed:
+        chapter.weatherKind === 'rain'
+          ? i % 3 === 0
+            ? rng.range(600, 740)
+            : rng.range(450, 560)
+          : chapter.weatherKind === 'wind_leaves' || chapter.weatherKind === 'sandstorm'
+          ? rng.range(240, 420)
+          : chapter.weatherKind === 'embers'
+          ? rng.range(70, 145)
+          : rng.range(45, 95),
       depth: i % 3 === 0 ? 1 : 0,
     }));
 
-    // Bake static architectural skylines onto offscreen tile canvases
-    this.farTileCanvas = this.bakeSkylineTile(this.farBuildings, baseColorFar, litColor, 0.55, 8);
-    this.midTileCanvas = this.bakeSkylineTile(this.midBuildings, baseColorNear, litColor, 0.92, 12);
+    this.roofProps = [];
+    const { far, mid } = this.bakeChapterSceneryTiles(chapter, rng);
+    this.farTileCanvas = far;
+    this.midTileCanvas = mid;
   }
 
-  private bakeGroundPattern(accentColor: string): CanvasPattern | null {
+  private ensureSkyBackdrop(chapter: ChapterConfig, renderW: number, renderH: number): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const w = Math.max(1, Math.ceil(renderW));
+    const h = Math.max(1, Math.ceil(renderH));
+    const key = `${chapter.id}_${w}x${h}`;
+    if (this.skyBgCanvas && this.skyCacheKey === key) {
+      return this.skyBgCanvas;
+    }
+
+    const canvas = this.skyBgCanvas ?? document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const sctx = canvas.getContext('2d');
+    if (!sctx) return null;
+
+    // Sky vertical gradient (cached once per resize/chapter)
+    const skyGrad = sctx.createLinearGradient(0, 0, 0, h);
+    skyGrad.addColorStop(0, chapter.skyTop);
+    skyGrad.addColorStop(0.55, chapter.skyMid);
+    skyGrad.addColorStop(1, chapter.skyBottom);
+    sctx.fillStyle = skyGrad;
+    sctx.fillRect(0, 0, w, h);
+
+    if (chapter.id === 'city_rain') {
+      const sunGrad = sctx.createRadialGradient(w * 0.72, h * 0.34, 10, w * 0.72, h * 0.34, 175);
+      sunGrad.addColorStop(0, 'rgba(255, 237, 179, 0.88)');
+      sunGrad.addColorStop(0.35, 'rgba(251, 146, 60, 0.36)');
+      sunGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      sctx.fillStyle = sunGrad;
+      sctx.beginPath();
+      sctx.arc(w * 0.72, h * 0.34, 175, 0, Math.PI * 2);
+      sctx.fill();
+    } else if (chapter.id === 'alpine_wind') {
+      // Bright radiant alpine sun + golden diagonal sunbeams
+      const sunX = w * 0.78;
+      const sunY = h * 0.2;
+      const sunGrad = sctx.createRadialGradient(sunX, sunY, 18, sunX, sunY, 210);
+      sunGrad.addColorStop(0, 'rgba(255, 253, 224, 0.98)');
+      sunGrad.addColorStop(0.22, 'rgba(254, 240, 138, 0.75)');
+      sunGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      sctx.fillStyle = sunGrad;
+      sctx.beginPath();
+      sctx.arc(sunX, sunY, 210, 0, Math.PI * 2);
+      sctx.fill();
+
+      sctx.fillStyle = 'rgba(255, 251, 224, 0.14)';
+      for (let i = 0; i < 4; i++) {
+        sctx.beginPath();
+        sctx.moveTo(sunX, sunY);
+        sctx.lineTo(w * (0.1 + i * 0.22), h);
+        sctx.lineTo(w * (0.2 + i * 0.22), h);
+        sctx.closePath();
+        sctx.fill();
+      }
+    } else if (chapter.id === 'desert_sands') {
+      // Blazing midday desert sun & warm horizon shimmer
+      const sunX = w * 0.66;
+      const sunY = h * 0.23;
+      const sunGrad = sctx.createRadialGradient(sunX, sunY, 26, sunX, sunY, 195);
+      sunGrad.addColorStop(0, '#fffbeb');
+      sunGrad.addColorStop(0.25, '#fef08a');
+      sunGrad.addColorStop(0.55, 'rgba(251, 146, 60, 0.35)');
+      sunGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      sctx.fillStyle = sunGrad;
+      sctx.beginPath();
+      sctx.arc(sunX, sunY, 195, 0, Math.PI * 2);
+      sctx.fill();
+    } else if (chapter.id === 'glacier_ice') {
+      // Crisp polar stars + northern aurora arc
+      const aurGrad = sctx.createLinearGradient(0, 30, w, 250);
+      aurGrad.addColorStop(0, 'rgba(56, 189, 248, 0.04)');
+      aurGrad.addColorStop(0.5, 'rgba(52, 211, 153, 0.22)');
+      aurGrad.addColorStop(1, 'rgba(129, 140, 248, 0.08)');
+      sctx.fillStyle = aurGrad;
+      sctx.beginPath();
+      sctx.moveTo(0, 170);
+      sctx.quadraticCurveTo(w * 0.5, 60, w, 175);
+      sctx.lineTo(w, 270);
+      sctx.quadraticCurveTo(w * 0.5, 165, 0, 260);
+      sctx.closePath();
+      sctx.fill();
+    } else if (chapter.id === 'volcano_lava') {
+      const lavaGlow = sctx.createLinearGradient(0, h - 250, 0, h);
+      lavaGlow.addColorStop(0, 'rgba(239, 68, 68, 0)');
+      lavaGlow.addColorStop(1, 'rgba(249, 115, 22, 0.42)');
+      sctx.fillStyle = lavaGlow;
+      sctx.fillRect(0, h - 250, w, 250);
+    } else if (chapter.id === 'orbital_space') {
+      const rng = createRng(999);
+      sctx.fillStyle = 'rgba(224, 231, 255, 0.72)';
+      for (let i = 0; i < 65; i++) {
+        sctx.fillRect(rng.range(0, w), rng.range(0, h * 0.78), 2, 2);
+      }
+      const pX = w * 0.76;
+      const pY = h * 0.42;
+      const planetGrad = sctx.createRadialGradient(pX - 30, pY - 30, 18, pX, pY, 130);
+      planetGrad.addColorStop(0, '#4f46e5');
+      planetGrad.addColorStop(0.65, '#1e1b4b');
+      planetGrad.addColorStop(1, '#090d22');
+      sctx.fillStyle = planetGrad;
+      sctx.beginPath();
+      sctx.arc(pX, pY, 115, 0, Math.PI * 2);
+      sctx.fill();
+
+      sctx.strokeStyle = 'rgba(165, 180, 252, 0.35)';
+      sctx.lineWidth = 5;
+      sctx.beginPath();
+      sctx.ellipse(pX, pY, 175, 28, -0.22, 0, Math.PI * 2);
+      sctx.stroke();
+    }
+
+    this.skyBgCanvas = canvas;
+    this.skyCacheKey = key;
+    return canvas;
+  }
+
+  private bakeGroundPattern(chapter: ChapterConfig): CanvasPattern | null {
     if (typeof document === 'undefined') return null;
     const tile = document.createElement('canvas');
     tile.width = 96;
@@ -394,173 +440,476 @@ export class GameRenderer {
     const pctx = tile.getContext('2d');
     if (!pctx) return null;
 
-    // Steel structural panel grid + subtle diagonal cross-bracing
-    pctx.strokeStyle = 'rgba(2, 6, 23, 0.22)';
-    pctx.lineWidth = 1.25;
-    pctx.strokeRect(0.5, 0.5, 95, 95);
-    pctx.beginPath();
-    pctx.moveTo(0, 48);
-    pctx.lineTo(96, 48);
-    pctx.moveTo(48, 0);
-    pctx.lineTo(48, 96);
-    pctx.stroke();
-
-    // Subtle girder cross-truss
-    pctx.strokeStyle = 'rgba(2, 6, 23, 0.14)';
-    pctx.lineWidth = 2;
-    pctx.beginPath();
-    pctx.moveTo(6, 6);
-    pctx.lineTo(42, 42);
-    pctx.moveTo(54, 42);
-    pctx.lineTo(90, 6);
-    pctx.moveTo(6, 90);
-    pctx.lineTo(42, 54);
-    pctx.moveTo(54, 54);
-    pctx.lineTo(90, 90);
-    pctx.stroke();
-
-    // Corner rivets & top panel specular
-    pctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-    pctx.fillRect(1, 1, 94, 1.5);
-    pctx.fillRect(1, 49, 94, 1);
-    const rivets = [8, 40, 56, 88];
-    for (const rx of rivets) {
-      pctx.fillRect(rx, 8, 2, 2);
-      pctx.fillRect(rx, 56, 2, 2);
+    if (chapter.id === 'city_rain' || chapter.id === 'orbital_space') {
+      pctx.strokeStyle = 'rgba(2, 6, 23, 0.22)';
+      pctx.lineWidth = 1.25;
+      pctx.strokeRect(0.5, 0.5, 95, 95);
+      pctx.strokeRect(48.5, 0.5, 47, 47);
+      pctx.strokeRect(0.5, 48.5, 47, 47);
+      pctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      pctx.beginPath();
+      pctx.moveTo(0, 96);
+      pctx.lineTo(96, 0);
+      pctx.stroke();
+      pctx.fillStyle = chapter.accentColor;
+      pctx.globalAlpha = 0.22;
+      pctx.fillRect(19, 10, 10, 3);
+      pctx.fillRect(67, 58, 10, 3);
+    } else if (chapter.id === 'alpine_wind') {
+      // Natural stratified mountain stone & soil pattern
+      pctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      pctx.fillRect(8, 14, 34, 12);
+      pctx.fillRect(54, 42, 30, 14);
+      pctx.fillRect(16, 68, 42, 12);
+      pctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+      pctx.fillRect(0, 34, 96, 2);
+      pctx.fillRect(0, 74, 96, 2);
+    } else if (chapter.id === 'desert_sands') {
+      // Sandstone pyramid masonry blocks
+      pctx.strokeStyle = 'rgba(92, 45, 12, 0.28)';
+      pctx.lineWidth = 1.2;
+      pctx.strokeRect(0.5, 0.5, 47, 31);
+      pctx.strokeRect(48.5, 0.5, 47, 31);
+      pctx.strokeRect(24.5, 32.5, 47, 31);
+      pctx.strokeRect(0.5, 64.5, 47, 31);
+      pctx.strokeRect(48.5, 64.5, 47, 31);
+    } else if (chapter.id === 'glacier_ice') {
+      // Crystalline glacier facets
+      pctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
+      pctx.lineWidth = 1.3;
+      pctx.beginPath();
+      pctx.moveTo(0, 32);
+      pctx.lineTo(48, 0);
+      pctx.lineTo(96, 40);
+      pctx.moveTo(16, 96);
+      pctx.lineTo(64, 48);
+      pctx.lineTo(96, 86);
+      pctx.stroke();
+    } else if (chapter.id === 'volcano_lava') {
+      // Cracked obsidian basalt with faint glowing magma veins
+      pctx.strokeStyle = 'rgba(249, 115, 22, 0.28)';
+      pctx.lineWidth = 1.4;
+      pctx.beginPath();
+      pctx.moveTo(12, 0);
+      pctx.lineTo(36, 38);
+      pctx.lineTo(22, 96);
+      pctx.moveTo(36, 38);
+      pctx.lineTo(84, 62);
+      pctx.stroke();
     }
-
-    // Subtle biome-tinted status slot
-    pctx.fillStyle = accentColor;
-    pctx.globalAlpha = 0.18;
-    pctx.fillRect(18, 21, 12, 4);
-    pctx.fillRect(66, 69, 12, 4);
-    pctx.globalAlpha = 1;
 
     return pctx.createPattern(tile, 'repeat');
   }
 
-  private bakeSkylineTile(
-    buildings: BuildingDef[],
+  private bakeCloudSprites(chapter: ChapterConfig): HTMLCanvasElement[] {
+    if (typeof document === 'undefined') return [];
+    const shapes = [
+      [
+        { ox: 46, oy: 40, rx: 30, ry: 16 },
+        { ox: 74, oy: 30, rx: 36, ry: 21 },
+        { ox: 108, oy: 36, rx: 30, ry: 16 },
+      ],
+      [
+        { ox: 40, oy: 42, rx: 26, ry: 14 },
+        { ox: 68, oy: 30, rx: 32, ry: 19 },
+        { ox: 98, oy: 34, rx: 28, ry: 16 },
+        { ox: 124, oy: 42, rx: 22, ry: 13 },
+      ],
+      [
+        { ox: 52, oy: 38, rx: 34, ry: 17 },
+        { ox: 88, oy: 30, rx: 38, ry: 20 },
+        { ox: 122, oy: 40, rx: 26, ry: 14 },
+      ],
+    ];
+
+    return shapes.map((puffs) => {
+      const c = document.createElement('canvas');
+      c.width = 164;
+      c.height = 72;
+      const g = c.getContext('2d');
+      if (!g) return c;
+
+      g.fillStyle = chapter.cloudHighlight;
+      g.beginPath();
+      for (const p of puffs) {
+        g.moveTo(p.ox + p.rx, p.oy - 3);
+        g.ellipse(p.ox, p.oy - 3, p.rx, p.ry, 0, 0, Math.PI * 2);
+      }
+      g.fill();
+
+      g.fillStyle = chapter.cloudColor;
+      g.beginPath();
+      for (const p of puffs) {
+        g.moveTo(p.ox + p.rx, p.oy);
+        g.ellipse(p.ox, p.oy, p.rx, p.ry, 0, 0, Math.PI * 2);
+      }
+      g.fill();
+      return c;
+    });
+  }
+
+  private bakeDoorSprite(isFake: boolean): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 56;
+    c.height = 68;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const ox = 7;
+    const oy = 7;
+    const w = 42;
+    const h = 56;
+
+    g.fillStyle = '#0f172a';
+    g.beginPath();
+    g.roundRect(ox - 3, oy - 3, w + 6, h + 3, [12, 12, 2, 2]);
+    g.fill();
+
+    const grad = g.createLinearGradient(0, oy, 0, oy + h);
+    if (isFake) {
+      grad.addColorStop(0, '#fb7185');
+      grad.addColorStop(1, '#9f1239');
+    } else {
+      grad.addColorStop(0, '#34d399');
+      grad.addColorStop(1, '#059669');
+    }
+    g.fillStyle = grad;
+    g.beginPath();
+    g.roundRect(ox, oy, w, h, [10, 10, 0, 0]);
+    g.fill();
+
+    g.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    g.beginPath();
+    g.roundRect(ox + 7, oy + 8, w - 14, h - 14, [7, 7, 0, 0]);
+    g.fill();
+    return c;
+  }
+
+  private bakeGlowSprite(): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 96;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const grad = g.createRadialGradient(48, 48, 2, 48, 48, 46);
+    grad.addColorStop(0, 'rgba(254, 240, 138, 0.52)');
+    grad.addColorStop(0.45, 'rgba(251, 191, 36, 0.18)');
+    grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 96, 96);
+    return c;
+  }
+
+  private bakeChapterSceneryTiles(
+    chapter: ChapterConfig,
+    rng: ReturnType<typeof createRng>
+  ): { far: HTMLCanvasElement | null; mid: HTMLCanvasElement | null } {
+    if (typeof document === 'undefined') return { far: null, mid: null };
+
+    const makeCanvas = () => {
+      const c = document.createElement('canvas');
+      c.width = SKYLINE_TILE_W;
+      c.height = VIRTUAL_HEIGHT;
+      return c;
+    };
+
+    const far = makeCanvas();
+    const mid = makeCanvas();
+    const fctx = far.getContext('2d');
+    const mctx = mid.getContext('2d');
+    if (!fctx || !mctx) return { far: null, mid: null };
+
+    const baseLine = VIRTUAL_HEIGHT;
+
+    if (chapter.id === 'city_rain') {
+      this.bakeCityBuildings(fctx, rng, chapter.parallaxFar, chapter.buildingLitColor, 0.55, false);
+      this.bakeCityBuildings(mctx, rng, chapter.parallaxNear, chapter.buildingLitColor, 0.9, true);
+    } else if (chapter.id === 'alpine_wind') {
+      // Far snow-capped mountain range
+      let x = -40;
+      while (x < SKYLINE_TILE_W + 120) {
+        const span = rng.int(220, 340);
+        const peakH = rng.int(210, 355);
+        const peakX = x + span * rng.range(0.42, 0.58);
+        fctx.fillStyle = chapter.parallaxFar;
+        fctx.beginPath();
+        fctx.moveTo(x, baseLine);
+        fctx.lineTo(peakX, baseLine - peakH);
+        fctx.lineTo(x + span, baseLine);
+        fctx.closePath();
+        fctx.fill();
+
+        // Sunlit snow cap
+        fctx.fillStyle = 'rgba(248, 250, 252, 0.82)';
+        fctx.beginPath();
+        fctx.moveTo(peakX, baseLine - peakH);
+        fctx.lineTo(peakX - span * 0.16, baseLine - peakH * 0.72);
+        fctx.lineTo(peakX - span * 0.03, baseLine - peakH * 0.77);
+        fctx.lineTo(peakX + span * 0.14, baseLine - peakH * 0.71);
+        fctx.closePath();
+        fctx.fill();
+        x += span * 0.68;
+      }
+
+      // Mid green/slate ridges + evergreen pine tree silhouettes
+      let mx = -20;
+      while (mx < SKYLINE_TILE_W + 80) {
+        const span = rng.int(170, 260);
+        const peakH = rng.int(130, 230);
+        const peakX = mx + span * 0.5;
+        mctx.fillStyle = chapter.parallaxNear;
+        mctx.beginPath();
+        mctx.moveTo(mx, baseLine);
+        mctx.lineTo(peakX, baseLine - peakH);
+        mctx.lineTo(mx + span, baseLine);
+        mctx.closePath();
+        mctx.fill();
+        mx += span * 0.72;
+      }
+      // Pine silhouettes along lower ridge
+      mctx.fillStyle = '#173852';
+      for (let tx = 20; tx < SKYLINE_TILE_W; tx += 36) {
+        const th = rng.int(34, 62);
+        const ty = baseLine - rng.int(55, 92);
+        mctx.beginPath();
+        mctx.moveTo(tx, ty - th);
+        mctx.lineTo(tx - 13, ty);
+        mctx.lineTo(tx + 13, ty);
+        mctx.closePath();
+        mctx.fill();
+      }
+    } else if (chapter.id === 'desert_sands') {
+      // Far sweeping desert dunes & sandstone mesas
+      fctx.fillStyle = chapter.parallaxFar;
+      fctx.beginPath();
+      fctx.moveTo(0, baseLine);
+      for (let x = 0; x <= SKYLINE_TILE_W; x += 160) {
+        const dy = baseLine - 165 - Math.sin(x * 0.008) * 55;
+        fctx.quadraticCurveTo(x + 80, dy - 45, x + 160, dy);
+      }
+      fctx.lineTo(SKYLINE_TILE_W, baseLine);
+      fctx.closePath();
+      fctx.fill();
+
+      // Ancient pyramids & cacti in mid ground
+      for (let px = 65; px < SKYLINE_TILE_W - 140; px += 380) {
+        const pw = rng.int(170, 240);
+        const ph = rng.int(150, 215);
+        // Sunlit left pyramid face
+        mctx.fillStyle = '#b7621d';
+        mctx.beginPath();
+        mctx.moveTo(px, baseLine);
+        mctx.lineTo(px + pw * 0.48, baseLine - ph);
+        mctx.lineTo(px + pw * 0.52, baseLine);
+        mctx.closePath();
+        mctx.fill();
+        // Shaded right pyramid face
+        mctx.fillStyle = chapter.parallaxNear;
+        mctx.beginPath();
+        mctx.moveTo(px + pw * 0.48, baseLine - ph);
+        mctx.lineTo(px + pw, baseLine);
+        mctx.lineTo(px + pw * 0.52, baseLine);
+        mctx.closePath();
+        mctx.fill();
+      }
+
+      // Rolling foreground dunes
+      mctx.fillStyle = '#9b5019';
+      mctx.beginPath();
+      mctx.moveTo(0, baseLine);
+      for (let x = 0; x <= SKYLINE_TILE_W; x += 200) {
+        mctx.quadraticCurveTo(x + 100, baseLine - 135, x + 200, baseLine - 82);
+      }
+      mctx.lineTo(SKYLINE_TILE_W, baseLine);
+      mctx.closePath();
+      mctx.fill();
+
+      // Desert cactus silhouettes
+      mctx.fillStyle = '#582e0d';
+      for (let cx = 42; cx < SKYLINE_TILE_W; cx += 195) {
+        const cy = baseLine - 110;
+        mctx.fillRect(cx, cy - 36, 7, 46);
+        mctx.fillRect(cx - 10, cy - 22, 10, 5);
+        mctx.fillRect(cx - 10, cy - 30, 5, 12);
+        mctx.fillRect(cx + 7, cy - 18, 9, 5);
+        mctx.fillRect(cx + 11, cy - 28, 5, 15);
+      }
+    } else if (chapter.id === 'glacier_ice') {
+      // Far jagged blue glacial peaks
+      let x = -30;
+      while (x < SKYLINE_TILE_W + 90) {
+        const w = rng.int(160, 260);
+        const h = rng.int(190, 340);
+        fctx.fillStyle = chapter.parallaxFar;
+        fctx.beginPath();
+        fctx.moveTo(x, baseLine);
+        fctx.lineTo(x + w * 0.44, baseLine - h);
+        fctx.lineTo(x + w, baseLine);
+        fctx.closePath();
+        fctx.fill();
+        fctx.fillStyle = 'rgba(186, 230, 253, 0.28)';
+        fctx.beginPath();
+        fctx.moveTo(x + w * 0.44, baseLine - h);
+        fctx.lineTo(x + w * 0.65, baseLine);
+        fctx.lineTo(x + w * 0.4, baseLine);
+        fctx.closePath();
+        fctx.fill();
+        x += w * 0.66;
+      }
+
+      // Mid crystalline icebergs & frost spires
+      let mx = 0;
+      while (mx < SKYLINE_TILE_W + 60) {
+        const w = rng.int(120, 210);
+        const h = rng.int(120, 225);
+        mctx.fillStyle = chapter.parallaxNear;
+        mctx.beginPath();
+        mctx.moveTo(mx, baseLine);
+        mctx.lineTo(mx + w * 0.35, baseLine - h);
+        mctx.lineTo(mx + w * 0.68, baseLine - h * 0.72);
+        mctx.lineTo(mx + w, baseLine);
+        mctx.closePath();
+        mctx.fill();
+        mx += w * 0.74;
+      }
+    } else if (chapter.id === 'volcano_lava') {
+      // Far volcanic cones with glowing crater mouths & lava rivers
+      for (let vx = 40; vx < SKYLINE_TILE_W; vx += 360) {
+        const vw = rng.int(260, 340);
+        const vh = rng.int(230, 320);
+        fctx.fillStyle = chapter.parallaxFar;
+        fctx.beginPath();
+        fctx.moveTo(vx, baseLine);
+        fctx.lineTo(vx + vw * 0.42, baseLine - vh);
+        fctx.lineTo(vx + vw * 0.58, baseLine - vh);
+        fctx.lineTo(vx + vw, baseLine);
+        fctx.closePath();
+        fctx.fill();
+
+        // Crater magma rim & lava vein
+        fctx.fillStyle = 'rgba(249, 115, 22, 0.72)';
+        fctx.fillRect(vx + vw * 0.42, baseLine - vh - 4, vw * 0.16, 7);
+        fctx.strokeStyle = 'rgba(251, 146, 60, 0.55)';
+        fctx.lineWidth = 4;
+        fctx.beginPath();
+        fctx.moveTo(vx + vw * 0.5, baseLine - vh + 2);
+        fctx.lineTo(vx + vw * 0.46, baseLine - vh * 0.5);
+        fctx.lineTo(vx + vw * 0.56, baseLine - 40);
+        fctx.stroke();
+      }
+
+      // Mid jagged obsidian basalt spires
+      let mx = 0;
+      while (mx < SKYLINE_TILE_W) {
+        const w = rng.int(75, 130);
+        const h = rng.int(110, 210);
+        mctx.fillStyle = chapter.parallaxNear;
+        mctx.beginPath();
+        mctx.moveTo(mx, baseLine);
+        mctx.lineTo(mx + w * 0.35, baseLine - h);
+        mctx.lineTo(mx + w * 0.7, baseLine - h * 0.8);
+        mctx.lineTo(mx + w, baseLine);
+        mctx.closePath();
+        mctx.fill();
+        mx += w + rng.int(12, 42);
+      }
+    } else if (chapter.id === 'orbital_space') {
+      // Far orbital station trusses & solar wings
+      fctx.fillStyle = chapter.parallaxFar;
+      for (let ox = 30; ox < SKYLINE_TILE_W; ox += 260) {
+        const oh = rng.int(160, 280);
+        fctx.fillRect(ox, baseLine - oh, 64, oh);
+        fctx.fillRect(ox - 28, baseLine - oh + 36, 120, 14);
+        fctx.fillStyle = 'rgba(129, 140, 248, 0.25)';
+        fctx.fillRect(ox - 24, baseLine - oh + 39, 44, 8);
+        fctx.fillRect(ox + 44, baseLine - oh + 39, 44, 8);
+        fctx.fillStyle = chapter.parallaxFar;
+      }
+
+      // Mid metallic hull towers & beacon antennas
+      mctx.fillStyle = chapter.parallaxNear;
+      for (let mx = 0; mx < SKYLINE_TILE_W; mx += 200) {
+        const mh = rng.int(115, 220);
+        mctx.fillRect(mx, baseLine - mh, 95, mh);
+        mctx.fillRect(mx + 44, baseLine - mh - 28, 4, 28);
+        mctx.fillStyle = 'rgba(129, 140, 248, 0.65)';
+        mctx.fillRect(mx + 14, baseLine - mh + 18, 66, 6);
+        mctx.fillStyle = chapter.parallaxNear;
+      }
+    }
+
+    return { far, mid };
+  }
+
+  private bakeCityBuildings(
+    tctx: CanvasRenderingContext2D,
+    rng: ReturnType<typeof createRng>,
     baseColor: string,
     litColor: string,
     windowAlpha: number,
-    sideDepth: number
-  ): HTMLCanvasElement | null {
-    if (typeof document === 'undefined') return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = SKYLINE_TILE_W;
-    canvas.height = VIRTUAL_HEIGHT;
-    const tctx = canvas.getContext('2d');
-    if (!tctx) return null;
+    collectProps: boolean
+  ): void {
+    let x = 0;
+    while (x < SKYLINE_TILE_W) {
+      const w = rng.int(64, 128);
+      const h = collectProps ? rng.int(120, 250) : rng.int(170, 345);
+      const topY = VIRTUAL_HEIGHT - h;
+      const sideW = Math.round(w * 0.14);
+      const hasSpire = rng.chance(0.32);
+      const hasWaterTank = collectProps && rng.chance(0.28);
+      const hasBeacon = rng.chance(0.4);
 
-    const tileBaseY = 475;
-    for (let i = 0; i < buildings.length; i++) {
-      const b = buildings[i];
-      const bx = b.x;
-      const topY = tileBaseY - b.h;
-      const fullH = VIRTUAL_HEIGHT - topY;
-
+      // Building body
       tctx.fillStyle = baseColor;
-      if (b.style === 'stepped') {
-        const tierW = b.w * 0.64;
-        const tierX = bx + (b.w - tierW) * 0.5;
-        const tierH = 26;
-        tctx.fillRect(bx, topY + tierH, b.w, fullH - tierH);
-        tctx.fillRect(tierX, topY, tierW, tierH + 4);
-      } else if (b.style === 'slanted') {
-        tctx.beginPath();
-        tctx.moveTo(bx, topY + 22);
-        tctx.lineTo(bx + b.w, topY);
-        tctx.lineTo(bx + b.w, VIRTUAL_HEIGHT);
-        tctx.lineTo(bx, VIRTUAL_HEIGHT);
-        tctx.closePath();
-        tctx.fill();
-      } else if (b.style === 'dome') {
-        tctx.fillRect(bx, topY + 24, b.w, fullH - 24);
-        tctx.beginPath();
-        tctx.ellipse(bx + b.w * 0.5, topY + 26, b.w * 0.44, 24, 0, Math.PI, 0);
-        tctx.fill();
-      } else if (b.style === 'warehouse') {
-        tctx.fillRect(bx, topY + 18, b.w, fullH - 18);
-        const teeth = 3;
-        const tw = b.w / teeth;
-        tctx.beginPath();
-        for (let t = 0; t < teeth; t++) {
-          const tx = bx + t * tw;
-          tctx.moveTo(tx, topY + 18);
-          tctx.lineTo(tx + tw * 0.72, topY);
-          tctx.lineTo(tx + tw, topY + 18);
-        }
-        tctx.fill();
-      } else {
-        tctx.fillRect(bx, topY, b.w, fullH);
-      }
+      tctx.fillRect(x, topY, w, h);
 
-      tctx.fillStyle = 'rgba(2, 6, 23, 0.34)';
-      tctx.fillRect(bx + b.w - sideDepth, topY + (b.style === 'skyscraper' ? 0 : 22), sideDepth, fullH);
+      // 2.5D shaded side wall
+      tctx.fillStyle = 'rgba(2, 6, 23, 0.32)';
+      tctx.fillRect(x + w - sideW, topY, sideW, h);
 
+      // Roof cornice
       tctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-      if (b.style === 'skyscraper') {
-        tctx.fillRect(bx, topY, b.w - sideDepth, 2);
-      }
+      tctx.fillRect(x, topY, w, 3);
 
-      if (b.hasSpire) {
-        const sx = bx + b.w * 0.5 - 1.5;
+      if (hasSpire) {
         tctx.fillStyle = baseColor;
-        tctx.fillRect(sx, topY - 28, 3, 28);
+        tctx.fillRect(x + w * 0.5 - 1.5, topY - 28, 3, 28);
       }
-
-      if (b.hasWaterTank) {
-        const tx = bx + 14;
+      if (hasWaterTank) {
         tctx.fillStyle = baseColor;
-        tctx.fillRect(tx + 3, topY - 8, 2, 8);
-        tctx.fillRect(tx + 15, topY - 8, 2, 8);
-        tctx.fillRect(tx, topY - 22, 20, 14);
+        tctx.fillRect(x + 14, topY - 18, 16, 12);
+        tctx.fillRect(x + 16, topY - 6, 3, 6);
+        tctx.fillRect(x + 25, topY - 6, 3, 6);
       }
 
-      if (b.hasSmokestack) {
-        const px = bx + 16;
-        tctx.fillStyle = baseColor;
-        tctx.fillRect(px, topY - 34, 10, 36);
+      if (collectProps && hasSpire && hasBeacon) {
+        this.roofProps.push({
+          x: x + w * 0.5,
+          topY: topY - 28,
+          w,
+          phase: rng.range(0, Math.PI * 2),
+          hasBeacon: true,
+          hasSmoke: false,
+        });
       }
 
-      const winStartY = topY + (b.style === 'skyscraper' ? 12 : 30);
-      const usableW = b.w - sideDepth - 14;
-      if (usableW > 12) {
-        const colStep = usableW / b.windows.cols;
-        const rowStep = 15;
-        const winW = Math.max(4, colStep * 0.56);
-        const winH = 7;
-
-        tctx.fillStyle = 'rgba(2, 6, 23, 0.38)';
-        for (let r = 0; r < b.windows.rows; r++) {
-          const wy = winStartY + r * rowStep;
-          if (wy + winH > VIRTUAL_HEIGHT) break;
-          for (let c = 0; c < b.windows.cols; c++) {
-            if (!b.windows.litMask[r * b.windows.cols + c]) {
-              const wx = bx + 7 + c * colStep;
-              tctx.fillRect(wx, wy, winW, winH);
-            }
+      // Crisp architectural windows
+      const cols = Math.max(2, Math.floor((w - sideW - 14) / 14));
+      const rows = Math.max(3, Math.floor((h - 24) / 17));
+      tctx.fillStyle = litColor;
+      tctx.globalAlpha = windowAlpha;
+      for (let r = 0; r < rows; r++) {
+        const wy = topY + 12 + r * 17;
+        for (let c = 0; c < cols; c++) {
+          if (rng.chance(0.38)) {
+            tctx.fillRect(x + 8 + c * 14, wy, 6, 9);
           }
         }
-
-        tctx.save();
-        tctx.globalAlpha = windowAlpha;
-        tctx.fillStyle = litColor;
-        for (let r = 0; r < b.windows.rows; r++) {
-          const wy = winStartY + r * rowStep;
-          if (wy + winH > VIRTUAL_HEIGHT) break;
-          for (let c = 0; c < b.windows.cols; c++) {
-            if (b.windows.litMask[r * b.windows.cols + c]) {
-              const wx = bx + 7 + c * colStep;
-              tctx.fillRect(wx, wy, winW, winH);
-            }
-          }
-        }
-        tctx.restore();
       }
+      tctx.globalAlpha = 1;
+      x += w + rng.int(6, 22);
     }
-    return canvas;
   }
 
   public render(
@@ -576,84 +925,173 @@ export class GameRenderer {
     timeSec: number,
     trapRadarActive: boolean,
     dt: number,
-    lightning: LightningState = { flash: 0, xFrac: 0.5, seed: 1, age: 0 }
+    lightning: LightningState = { flash: 0, xFrac: 0.5, seed: 1, age: 0 },
+    qualityScale = 1,
+    options: RenderOptions = {}
   ): void {
-    if (this.lastBiome !== stage.biome.id) {
-      this.initAtmosphere(
-        stage.biome.id,
-        stage.biome.parallaxFar,
-        stage.biome.parallaxNear,
-        stage.biome.buildingLitColor,
-        stage.biome.accentColor
-      );
+    if (this.lastChapterId !== stage.biome.id) {
+      this.initChapterAssets(stage.biome);
     }
 
     const { scale, renderW, renderH, visibleWorldW, offsetX, offsetY } = computeViewportLayout(canvasW, canvasH);
     const groundSkirtBottom = renderH - offsetY + 40;
     const camLeft = cameraX - 80;
     const camRight = cameraX + visibleWorldW + 80;
+    const inBonusRoom = Boolean(options.inBonusRoom && stage.bonusRoom);
 
     ctx.save();
     ctx.scale(scale, scale);
 
-    // Fill outer overscan with modern biome sky gradient
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, renderH);
-    skyGrad.addColorStop(0, stage.biome.skyTop);
-    skyGrad.addColorStop(0.52, stage.biome.skyMid);
-    skyGrad.addColorStop(1, stage.biome.skyBottom);
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, renderW, renderH);
+    if (inBonusRoom && stage.bonusRoom) {
+      // Underground Secret Bonus Place — completely different atmosphere from the surface stage
+      this.drawBonusBackdrop(ctx, renderW, renderH, stage.bonusRoom, cameraX, timeSec);
 
-    // Draw clouds, cloud lightning, modern real buildings backside, and parallax features
-    this.drawBiomeBackdrop(ctx, renderW, renderH, offsetY, stage, cameraX, timeSec, dt, lightning);
+      ctx.save();
+      ctx.translate(offsetX - cameraX + shakeX, offsetY + shakeY);
 
-    // World space transform
+      for (let i = 0; i < stage.bonusRoom.platforms.length; i++) {
+        const plat = stage.bonusRoom.platforms[i];
+        if (plat.x + plat.w + 20 < camLeft || plat.x - 20 > camRight) continue;
+        this.drawBonusPlatform(ctx, plat, stage.bonusRoom, timeSec, groundSkirtBottom);
+      }
+
+      for (let i = 0; i < stage.bonusRoom.pipes.length; i++) {
+        const pipe = stage.bonusRoom.pipes[i];
+        if (pipe.x + pipe.w + 30 < camLeft || pipe.x - 30 > camRight) continue;
+        this.drawWarpPipe(ctx, pipe, timeSec, false);
+      }
+
+      for (let i = 0; i < stage.bonusRoom.coins.length; i++) {
+        const coin = stage.bonusRoom.coins[i];
+        if (coin.collected || coin.x < camLeft || coin.x > camRight) continue;
+        this.drawCoin(ctx, coin, timeSec);
+      }
+
+      for (let i = 0; i < stage.bonusRoom.critters.length; i++) {
+        const c = stage.bonusRoom.critters[i];
+        if (c.squashed && c.squashTimer <= 0) continue;
+        if (c.x + c.w < camLeft || c.x > camRight) continue;
+        this.drawCritter(ctx, c, stage, timeSec);
+      }
+
+      this.drawPlayer(ctx, player, '#fbbf24', timeSec);
+      this.drawParticles(ctx, particles);
+
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // 1. Single-blit cached sky & celestial backdrop (zero per-frame gradients!)
+    const skyBg = this.ensureSkyBackdrop(stage.biome, renderW, renderH);
+    if (skyBg) {
+      ctx.drawImage(skyBg, 0, 0, renderW, renderH);
+    } else {
+      ctx.fillStyle = stage.biome.skyMid;
+      ctx.fillRect(0, 0, renderW, renderH);
+    }
+
+    // 2. Parallax clouds, lightning (if rainy/volcanic), and baked chapter scenery
+    this.drawChapterBackdrop(ctx, renderW, renderH, offsetY, stage, cameraX, timeSec, dt, lightning, qualityScale);
+
+    // 3. World Space
     ctx.save();
     ctx.translate(offsetX - cameraX + shakeX, offsetY + shakeY);
 
-    // Gravity zones (underneath platforms)
-    for (const gz of stage.gravityZones) {
+    // Wind Zones & Gravity Zones (behind platforms)
+    for (let i = 0; i < stage.windZones.length; i++) {
+      const wz = stage.windZones[i];
+      if (wz.x + wz.w < camLeft || wz.x > camRight) continue;
+      this.drawWindZone(ctx, wz, timeSec);
+    }
+    for (let i = 0; i < stage.gravityZones.length; i++) {
+      const gz = stage.gravityZones[i];
       if (gz.x + gz.w < camLeft || gz.x > camRight) continue;
       this.drawGravityZone(ctx, gz, timeSec);
     }
 
-    // Platforms (2.5D extruded with steel substructure & zero-GC fill)
-    for (const plat of stage.platforms) {
+    // Platforms
+    for (let i = 0; i < stage.platforms.length; i++) {
+      const plat = stage.platforms[i];
       if (plat.fallen && plat.y > VIRTUAL_HEIGHT + 160) continue;
       if (plat.x + plat.w + 20 < camLeft || plat.x - 20 > camRight) continue;
       this.drawPlatform25D(ctx, plat, stage, timeSec, trapRadarActive, groundSkirtBottom);
     }
 
+    // Mario-style Warp Pipes
+    for (let i = 0; i < stage.pipes.length; i++) {
+      const pipe = stage.pipes[i];
+      if (pipe.x + pipe.w + 30 < camLeft || pipe.x - 30 > camRight) continue;
+      this.drawWarpPipe(ctx, pipe, timeSec, Boolean(options.onEntryPipe));
+    }
+
+    // Midway Checkpoint Flag
+    if (stage.checkpoint && stage.checkpoint.x >= camLeft - 40 && stage.checkpoint.x <= camRight + 40) {
+      this.drawCheckpoint(ctx, stage.checkpoint.x, stage.checkpoint.y, Boolean(options.checkpointReached), timeSec);
+    }
+
     // Hazards
-    for (const haz of stage.hazards) {
+    for (let i = 0; i < stage.hazards.length; i++) {
+      const haz = stage.hazards[i];
       if (haz.x + haz.w + 30 < camLeft || haz.x - 30 > camRight) continue;
-      this.drawHazard(ctx, haz, stage, timeSec, trapRadarActive);
+      this.drawHazard(ctx, haz, stage, timeSec);
     }
 
-    // Fake doors & Real exit door
-    for (const fake of stage.fakeGoals) {
+    // Collectible Coins
+    for (let i = 0; i < stage.coins.length; i++) {
+      const coin = stage.coins[i];
+      if (coin.collected || coin.x < camLeft || coin.x > camRight) continue;
+      this.drawCoin(ctx, coin, timeSec);
+    }
+
+    // Mario-style Patrol Critters
+    for (let i = 0; i < stage.critters.length; i++) {
+      const c = stage.critters[i];
+      if (c.squashed && c.squashTimer <= 0) continue;
+      if (c.x + c.w < camLeft || c.x > camRight) continue;
+      this.drawCritter(ctx, c, stage, timeSec);
+    }
+
+    // Doors + Flagpole
+    for (let i = 0; i < stage.fakeGoals.length; i++) {
+      const fake = stage.fakeGoals[i];
       if (fake.x + fake.w + 40 < camLeft || fake.x - 40 > camRight) continue;
-      this.drawGoalDoor(ctx, fake, stage, timeSec, trapRadarActive);
+      this.drawGoalDoor(ctx, fake, stage, timeSec);
     }
-    this.drawGoalDoor(ctx, stage.goal, stage, timeSec, trapRadarActive);
+    this.drawGoalDoor(ctx, stage.goal, stage, timeSec);
 
-    // Player character
+    // Player & particles
     this.drawPlayer(ctx, player, stage.biome.accentColor, timeSec);
-
-    // Pooled particles
     this.drawParticles(ctx, particles);
 
-    // Trap radar overlay hint banner inside world
+    // Molten magma pool glow along bottom of open chasms in Chapter 5
+    if (stage.biome.id === 'volcano_lava') {
+      const shimmer = 0.72 + Math.sin(timeSec * 4.5) * 0.14;
+      ctx.fillStyle = `rgba(249, 115, 22, ${shimmer.toFixed(2)})`;
+      ctx.fillRect(cameraX - 20, VIRTUAL_HEIGHT - 12, visibleWorldW + 40, 14);
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.75)';
+      ctx.fillRect(cameraX - 20, VIRTUAL_HEIGHT - 12, visibleWorldW + 40, 3);
+    }
+
+    // Trap Radar overlays
     if (trapRadarActive) {
       for (const plat of stage.platforms) {
         if (plat.x + plat.w < camLeft || plat.x > camRight) continue;
-        if (plat.kind === 'trapdoor' || plat.kind === 'fake_floor' || plat.kind === 'crumble') {
-          this.drawRadarBox(ctx, plat.x, plat.y, plat.w, plat.h, timeSec, plat.kind === 'fake_floor' ? 'FAKE' : 'TRAP');
+        if (plat.kind === 'trapdoor' || plat.kind === 'fake_floor' || plat.kind === 'crumble' || plat.kind === 'quicksand') {
+          this.drawRadarBox(
+            ctx,
+            plat.x,
+            plat.y,
+            plat.w,
+            plat.h,
+            timeSec,
+            plat.kind === 'fake_floor' ? 'FAKE' : plat.kind === 'quicksand' ? 'SINK' : 'TRAP'
+          );
         }
       }
       for (const haz of stage.hazards) {
         if (haz.x + haz.w < camLeft || haz.x > camRight) continue;
-        if (haz.kind === 'pop_spike' || haz.kind === 'ceiling_spike') {
+        if (haz.kind === 'pop_spike' || haz.kind === 'ceiling_spike' || haz.kind === 'icicle') {
           this.drawRadarBox(ctx, haz.x, haz.y, haz.w, haz.h, timeSec, 'AMBUSH');
         }
       }
@@ -667,25 +1105,238 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // Foreground diagonal rain & splashes across the scene
-    this.drawRainWeather(ctx, renderW, renderH, offsetY, stage, dt);
-
-    // Subtle biome-bottom hazard glow for pits
-    const pitGlow = ctx.createLinearGradient(0, renderH - 55, 0, renderH);
-    pitGlow.addColorStop(0, 'rgba(0,0,0,0)');
-    pitGlow.addColorStop(
-      1,
-      stage.biome.id === 'foundry'
-        ? 'rgba(249, 115, 22, 0.35)'
-        : 'rgba(15, 23, 42, 0.45)'
-    );
-    ctx.fillStyle = pitGlow;
-    ctx.fillRect(0, renderH - 55, renderW, 55);
+    // 4. Foreground Chapter Weather (passing rain showers / wind streaks / sand / snow / embers / stars)
+    this.drawWeather(ctx, renderW, stage, cameraX, timeSec, dt, qualityScale);
 
     ctx.restore();
   }
 
-  private drawBiomeBackdrop(
+  private drawBonusBackdrop(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    bonus: BonusRoomData,
+    cameraX: number,
+    timeSec: number
+  ): void {
+    const palette =
+      bonus.theme === 'crystal_cavern'
+        ? { bgTop: '#071426', bgBot: '#0f2942', wall: '#133b5c', pillar: '#0b2239', gem: '#22d3ee' }
+        : bonus.theme === 'gold_vault'
+        ? { bgTop: '#1f1024', bgBot: '#36182c', wall: '#4c1d3d', pillar: '#2b1024', gem: '#fbbf24' }
+        : { bgTop: '#0b0d26', bgBot: '#1b1846', wall: '#28235f', pillar: '#141134', gem: '#c084fc' };
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, palette.bgTop);
+    grad.addColorStop(1, palette.bgBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Underground vaulted masonry ribs scrolling slowly
+    const span = 180;
+    const shift = -(cameraX * 0.25) % span;
+    for (let x = shift - span; x < w + span; x += span) {
+      ctx.fillStyle = palette.pillar;
+      ctx.fillRect(x, 0, 34, h);
+      ctx.fillStyle = palette.wall;
+      ctx.fillRect(x + 34, 0, 10, h);
+
+      // Hanging glowing crystal lantern / chandelier
+      const lanternX = x + span * 0.5;
+      const pulse = 0.65 + Math.sin(timeSec * 3.5 + x * 0.04) * 0.25;
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(lanternX - 1.5, 40, 3, 28);
+      if (this.warmGlowSprite) {
+        ctx.save();
+        ctx.globalAlpha = pulse * 0.7;
+        ctx.drawImage(this.warmGlowSprite, lanternX - 38, 34, 76, 76);
+        ctx.restore();
+      }
+      ctx.fillStyle = palette.gem;
+      ctx.beginPath();
+      ctx.moveTo(lanternX, 64);
+      ctx.lineTo(lanternX + 9, 76);
+      ctx.lineTo(lanternX, 90);
+      ctx.lineTo(lanternX - 9, 76);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  private drawBonusPlatform(
+    ctx: CanvasRenderingContext2D,
+    p: Platform,
+    bonus: BonusRoomData,
+    timeSec: number,
+    groundSkirtBottom: number
+  ): void {
+    if (p.kind === 'mystery' || p.kind === 'bounce') {
+      this.drawPlatform25D(ctx, p, { biome: { platformTop: '#fbbf24', platformFront: '#312e81', platformSide: '#1e1b4b' } } as StageData, timeSec, false, groundSkirtBottom);
+      return;
+    }
+
+    const colors =
+      bonus.theme === 'crystal_cavern'
+        ? { main: '#164e63', top: '#22d3ee', brick: '#0e7490' }
+        : bonus.theme === 'gold_vault'
+        ? { main: '#78350f', top: '#fbbf24', brick: '#92400e' }
+        : { main: '#312e81', top: '#a78bfa', brick: '#4338ca' };
+
+    const isGround = p.y >= 420 && p.h >= 60;
+    const drawH = isGround ? Math.max(p.h, groundSkirtBottom - p.y) : p.h;
+    ctx.save();
+    ctx.fillStyle = colors.main;
+    ctx.fillRect(p.x, p.y, p.w, drawH);
+
+    // Crisp underground brick grid
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.35)';
+    ctx.lineWidth = 1.5;
+    const bw = 32;
+    const bh = 22;
+    for (let row = 0; row * bh < Math.min(drawH, 160); row++) {
+      const ry = p.y + row * bh;
+      ctx.beginPath();
+      ctx.moveTo(p.x, ry);
+      ctx.lineTo(p.x + p.w, ry);
+      ctx.stroke();
+      const offset = (row % 2) * (bw * 0.5);
+      for (let bx = p.x + offset; bx < p.x + p.w; bx += bw) {
+        if (bx <= p.x) continue;
+        ctx.beginPath();
+        ctx.moveTo(bx, ry);
+        ctx.lineTo(bx, Math.min(p.y + drawH, ry + bh));
+        ctx.stroke();
+      }
+    }
+
+    ctx.fillStyle = colors.top;
+    ctx.fillRect(p.x, p.y, p.w, 6);
+    ctx.restore();
+  }
+
+  private drawWarpPipe(
+    ctx: CanvasRenderingContext2D,
+    pipe: WarpPipe,
+    timeSec: number,
+    playerStandingOnEntry: boolean
+  ): void {
+    const scheme =
+      pipe.colorScheme === 'gold'
+        ? { dark: '#92400e', mid: '#f59e0b', light: '#fde68a', rim: '#78350f' }
+        : pipe.colorScheme === 'violet'
+        ? { dark: '#5b21b6', mid: '#8b5cf6', light: '#ddd6fe', rim: '#4c1d95' }
+        : { dark: '#15803d', mid: '#22c55e', light: '#bbf7d0', rim: '#14532d' };
+
+    const rimH = 16;
+    const rimPad = 5;
+    const bodyX = pipe.x + 3;
+    const bodyW = pipe.w - 6;
+
+    ctx.save();
+
+    // Cylindrical pipe body
+    ctx.fillStyle = scheme.mid;
+    ctx.fillRect(bodyX, pipe.y + rimH, bodyW, Math.max(8, pipe.h - rimH));
+    ctx.fillStyle = scheme.light;
+    ctx.fillRect(bodyX + 5, pipe.y + rimH, Math.max(6, bodyW * 0.22), Math.max(8, pipe.h - rimH));
+    ctx.fillStyle = scheme.dark;
+    ctx.fillRect(bodyX + bodyW - Math.max(8, bodyW * 0.26), pipe.y + rimH, Math.max(8, bodyW * 0.26), Math.max(8, pipe.h - rimH));
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bodyX, pipe.y + rimH, bodyW, Math.max(8, pipe.h - rimH));
+
+    // Flared Mario pipe lip
+    const rx = pipe.x - rimPad;
+    const rw = pipe.w + rimPad * 2;
+    ctx.fillStyle = scheme.mid;
+    ctx.beginPath();
+    ctx.roundRect(rx, pipe.y, rw, rimH, 3);
+    ctx.fill();
+    ctx.fillStyle = scheme.light;
+    ctx.fillRect(rx + 6, pipe.y + 2, Math.max(8, rw * 0.22), rimH - 4);
+    ctx.fillStyle = scheme.dark;
+    ctx.fillRect(rx + rw - Math.max(10, rw * 0.25), pipe.y + 2, Math.max(10, rw * 0.25), rimH - 4);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(rx, pipe.y, rw, rimH, 3);
+    ctx.stroke();
+
+    // Inner dark portal throat
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(rx + 8, pipe.y + 2, rw - 16, 4);
+
+    // Floating indicator badge on Entry / Exit pipes
+    if (pipe.kind === 'entry' || pipe.kind === 'exit') {
+      const bob = Math.sin(timeSec * 4.5) * 4;
+      const cx = pipe.x + pipe.w * 0.5;
+      const by = pipe.y - 24 + bob;
+      const label = pipe.kind === 'entry' ? (playerStandingOnEntry ? 'PRESS ↓' : '↓ BONUS') : 'EXIT ▲';
+
+      ctx.fillStyle = pipe.kind === 'entry' ? '#064e3b' : '#78350f';
+      ctx.beginPath();
+      ctx.roundRect(cx - 28, by - 10, 56, 18, 6);
+      ctx.fill();
+      ctx.strokeStyle = pipe.kind === 'entry' ? '#34d399' : '#fbbf24';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, cx, by - 0.5);
+    }
+
+    ctx.restore();
+  }
+
+  private drawCheckpoint(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    floorY: number,
+    reached: boolean,
+    timeSec: number
+  ): void {
+    const poleH = 66;
+    const topY = floorY - poleH;
+    ctx.save();
+
+    // Stone base pedestal
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(x - 9, floorY - 8, 18, 8);
+
+    // Pole
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(x - 1.5, topY, 3, poleH - 6);
+
+    // Finial orb
+    ctx.fillStyle = reached ? '#fbbf24' : '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(x, topY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Waving flag
+    const wave = reached ? Math.sin(timeSec * 7) * 3 : Math.sin(timeSec * 2.5) * 1.2;
+    ctx.fillStyle = reached ? '#10b981' : '#e11d48';
+    ctx.beginPath();
+    ctx.moveTo(x + 2, topY + 6);
+    ctx.lineTo(x + 28, topY + 13 + wave);
+    ctx.lineTo(x + 2, topY + 23);
+    ctx.closePath();
+    ctx.fill();
+
+    if (reached) {
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '800 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('SAVED', x + 2, topY - 8);
+    }
+
+    ctx.restore();
+  }
+
+  private drawChapterBackdrop(
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
@@ -694,12 +1345,13 @@ export class GameRenderer {
     cameraX: number,
     timeSec: number,
     dt: number,
-    lightning: LightningState
+    lightning: LightningState,
+    qualityScale: number
   ): void {
-    const biome = stage.biome;
+    const chapter = stage.biome;
     const baseSkylineY = offsetY + GROUND_Y + 55;
     const flashPower =
-      lightning.flash > 0.01
+      chapter.hasLightning && lightning.flash > 0.01
         ? lightning.age < 0.07
           ? 1
           : lightning.age < 0.13
@@ -709,149 +1361,70 @@ export class GameRenderer {
           : lightning.flash
         : 0;
 
-    // 1. Celestial bodies / horizon lighting behind clouds & buildings
-    if (biome.id === 'construction') {
-      const sunGrad = ctx.createRadialGradient(w * 0.72, h * 0.32, 12, w * 0.72, h * 0.32, 175);
-      sunGrad.addColorStop(0, 'rgba(255, 237, 179, 0.94)');
-      sunGrad.addColorStop(0.32, 'rgba(251, 146, 60, 0.42)');
-      sunGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
-      ctx.fillStyle = sunGrad;
-      ctx.beginPath();
-      ctx.arc(w * 0.72, h * 0.32, 175, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (biome.id === 'cryo') {
-      const aurGrad = ctx.createLinearGradient(0, 30, w, 240);
-      aurGrad.addColorStop(0, 'rgba(56, 189, 248, 0.03)');
-      aurGrad.addColorStop(0.5, 'rgba(34, 211, 238, 0.2)');
-      aurGrad.addColorStop(1, 'rgba(129, 140, 248, 0.06)');
-      ctx.fillStyle = aurGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, 180);
-      for (let x = 0; x <= w; x += 80) {
-        ctx.lineTo(x, 105 + Math.sin(x * 0.008 + timeSec * 0.8) * 30);
-      }
-      ctx.lineTo(w, 260);
-      ctx.lineTo(0, 260);
-      ctx.closePath();
-      ctx.fill();
-    } else if (biome.id === 'foundry') {
-      const lavaGlow = ctx.createLinearGradient(0, h - 240, 0, h);
-      lavaGlow.addColorStop(0, 'rgba(239, 68, 68, 0)');
-      lavaGlow.addColorStop(1, 'rgba(249, 115, 22, 0.38)');
-      ctx.fillStyle = lavaGlow;
-      ctx.fillRect(0, h - 240, w, 240);
-    } else if (biome.id === 'orbital') {
-      const planetGrad = ctx.createRadialGradient(w * 0.78, h * 0.76, 40, w * 0.78, h * 0.76, 250);
-      planetGrad.addColorStop(0, '#312e81');
-      planetGrad.addColorStop(0.7, '#1e1b4b');
-      planetGrad.addColorStop(0.95, 'rgba(129, 140, 248, 0.38)');
-      planetGrad.addColorStop(1, 'rgba(129, 140, 248, 0)');
-      ctx.fillStyle = planetGrad;
-      ctx.beginPath();
-      ctx.arc(w * 0.78, h * 0.76, 250, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 2. Drifting volumetric sky clouds + storm lightning flash
     if (flashPower > 0.02) {
-      ctx.fillStyle = `rgba(224, 242, 254, ${(0.18 * flashPower).toFixed(3)})`;
+      ctx.fillStyle = `rgba(224, 242, 254, ${(0.16 * flashPower).toFixed(2)})`;
       ctx.fillRect(0, 0, w, baseSkylineY);
     }
 
-    this.drawClouds(ctx, w, offsetY, stage, cameraX, timeSec, lightning, flashPower);
-
-    // 3. Far skyline layer (tall modern skyscrapers / glacial ridges)
-    if (biome.id === 'cryo') {
-      const pRidge = -((cameraX * 0.08) % 420);
-      ctx.fillStyle = 'rgba(14, 48, 82, 0.68)';
-      for (let x = pRidge - 420; x < w + 420; x += 210) {
-        ctx.beginPath();
-        ctx.moveTo(x, h);
-        ctx.lineTo(x + 105, baseSkylineY - 255);
-        ctx.lineTo(x + 220, h);
-        ctx.closePath();
-        ctx.fill();
+    // Baked cloud sprites
+    if (this.cloudSprites.length > 0) {
+      for (let i = 0; i < this.clouds.length; i++) {
+        const c = this.clouds[i];
+        const worldOffset = (c.x + timeSec * c.speed - cameraX * 0.06) % SKYLINE_TILE_W;
+        const cx = worldOffset < -180 ? worldOffset + SKYLINE_TILE_W : worldOffset;
+        if (cx > w + 180) continue;
+        const sprite = this.cloudSprites[c.spriteIdx];
+        const cy = c.y + offsetY * 0.35;
+        ctx.drawImage(sprite, cx, cy, sprite.width * c.scale, sprite.height * c.scale);
       }
     }
 
-    this.drawBuildingLayer(
-      ctx,
-      this.farBuildings,
-      w,
-      h,
-      baseSkylineY,
-      cameraX * 0.12,
-      timeSec,
-      biome.parallaxFar,
-      biome.buildingLitColor,
-      0.55
-    );
+    // Far parallax tile
+    this.drawTileLayer(ctx, this.farTileCanvas, w, h, baseSkylineY, cameraX * 0.12, chapter.parallaxFar);
 
-    // Cloud-to-skyline forked lightning bolt (behind mid buildings)
-    if (flashPower > 0.05) {
+    // Cloud lightning bolt (Chapters 1 & 5)
+    if (flashPower > 0.06) {
       this.drawLightningBolt(ctx, w, offsetY, baseSkylineY, lightning, flashPower);
     }
 
-    // Atmospheric depth mist between far and mid real buildings
-    const mistGrad = ctx.createLinearGradient(0, baseSkylineY - 260, 0, h);
-    mistGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-    mistGrad.addColorStop(0.6, 'rgba(15, 23, 42, 0.16)');
-    mistGrad.addColorStop(1, 'rgba(15, 23, 42, 0.34)');
-    ctx.fillStyle = mistGrad;
-    ctx.fillRect(0, baseSkylineY - 260, w, h - (baseSkylineY - 260));
+    // Mid parallax tile
+    this.drawTileLayer(ctx, this.midTileCanvas, w, h, baseSkylineY + 12, cameraX * 0.24, chapter.parallaxNear);
 
-    // 4. Mid architectural layer (real buildings with 2.5D side walls, window grids, spires & stacks)
-    this.drawBuildingLayer(
-      ctx,
-      this.midBuildings,
-      w,
-      h,
-      baseSkylineY + 12,
-      cameraX * 0.24,
-      timeSec,
-      biome.parallaxNear,
-      biome.buildingLitColor,
-      0.92
-    );
-
-    // 5. Biome-specific foreground structural props (cranes / factory gears / girders)
-    const pNear = -((cameraX * 0.36) % 440);
-    if (biome.id === 'construction') {
+    // Chapter 1 construction crane props & rooftop beacons
+    if (chapter.id === 'city_rain') {
+      const pNear = -((cameraX * 0.36) % 480);
       ctx.fillStyle = '#181424';
       ctx.strokeStyle = '#181424';
-      for (let x = pNear - 440; x < w + 440; x += 440) {
-        // Lattice crane mast
-        ctx.fillRect(x + 70, baseSkylineY - 310, 12, 360);
-        ctx.fillRect(x + 24, baseSkylineY - 296, 215, 9);
-        ctx.fillRect(x + 20, baseSkylineY - 296, 26, 16); // counterweight
+      for (let x = pNear - 480; x < w + 480; x += 480) {
+        ctx.fillRect(x + 70, baseSkylineY - 295, 11, 340);
+        ctx.fillRect(x + 26, baseSkylineY - 282, 200, 8);
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(x + 76, baseSkylineY - 328);
-        ctx.lineTo(x + 225, baseSkylineY - 292);
-        ctx.moveTo(x + 76, baseSkylineY - 328);
-        ctx.lineTo(x + 26, baseSkylineY - 292);
-        ctx.moveTo(x + 195, baseSkylineY - 287);
-        ctx.lineTo(x + 195, baseSkylineY - 235);
+        ctx.moveTo(x + 76, baseSkylineY - 310);
+        ctx.lineTo(x + 210, baseSkylineY - 278);
+        ctx.moveTo(x + 185, baseSkylineY - 274);
+        ctx.lineTo(x + 185, baseSkylineY - 228);
         ctx.stroke();
       }
-    } else if (biome.id === 'factory') {
-      ctx.fillStyle = 'rgba(22, 29, 38, 0.85)';
-      for (let i = 0; i < 4; i++) {
-        const gx = ((pNear + i * 290 + 160) % (w + 300)) - 100;
-        const gy = 170 + (i % 2) * 110;
-        const r = 68 + (i % 2) * 24;
-        this.drawGear(ctx, gx, gy, r, 10, timeSec * (i % 2 === 0 ? 0.35 : -0.28));
-      }
-    } else if (biome.id === 'orbital') {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-      for (let x = pNear - 440; x < w + 440; x += 360) {
-        ctx.fillRect(x, 0, 14, h);
+      const scrollX = cameraX * 0.24;
+      const startTile = Math.floor(scrollX / SKYLINE_TILE_W) * SKYLINE_TILE_W;
+      const drawTop = baseSkylineY + 12 - VIRTUAL_HEIGHT;
+      for (const tx of [startTile - scrollX, startTile + SKYLINE_TILE_W - scrollX]) {
+        for (let i = 0; i < this.roofProps.length; i++) {
+          const rp = this.roofProps[i];
+          const rx = rp.x + tx;
+          if (rx < -10 || rx > w + 10) continue;
+          const pulse = 0.45 + 0.55 * Math.sin(timeSec * 3.2 + rp.phase);
+          ctx.fillStyle = `rgba(248, 113, 113, ${pulse.toFixed(2)})`;
+          ctx.fillRect(rx - 2, drawTop + rp.topY - 2, 4, 4);
+        }
       }
     }
 
-    // 6. Ambient drifting motes (dust/steam/snow/ember/stars)
-    ctx.fillStyle = biome.particleColor;
-    for (let i = 0; i < this.motes.length; i++) {
+    // Lightweight rectangular ambient motes (no arc tessellation overhead)
+    const moteLimit = Math.max(8, Math.round(this.motes.length * qualityScale));
+    ctx.fillStyle = chapter.particleColor;
+    for (let i = 0; i < moteLimit; i++) {
       const m = this.motes[i];
       m.x += m.vx * dt;
       m.y += m.vy * dt;
@@ -859,73 +1432,33 @@ export class GameRenderer {
       if (m.x > w) m.x -= w;
       if (m.y < 0) m.y += h;
       if (m.y > h) m.y -= h;
-
       ctx.globalAlpha = m.alpha;
-      ctx.beginPath();
-      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(m.x, m.y, m.size, m.size);
     }
     ctx.globalAlpha = 1;
   }
 
-  private drawClouds(
+  private drawTileLayer(
     ctx: CanvasRenderingContext2D,
-    w: number,
-    offsetY: number,
-    stage: StageData,
-    cameraX: number,
-    timeSec: number,
-    lightning: LightningState,
-    flashPower: number
+    tileCanvas: HTMLCanvasElement | null,
+    viewW: number,
+    viewH: number,
+    baseY: number,
+    scrollX: number,
+    skirtColor: string
   ): void {
-    const biome = stage.biome;
-    const boltX = w * lightning.xFrac;
-    for (let i = 0; i < this.clouds.length; i++) {
-      const c = this.clouds[i];
-      const worldOffset = (c.x + timeSec * c.speed - cameraX * 0.06) % SKYLINE_TILE_W;
-      const cx = worldOffset < -160 ? worldOffset + SKYLINE_TILE_W : worldOffset;
-      if (cx > w + 180) continue;
-      const cy = c.y + offsetY * 0.35;
+    if (!tileCanvas) return;
+    const startTile = Math.floor(scrollX / SKYLINE_TILE_W) * SKYLINE_TILE_W;
+    const drawTop = baseY - VIRTUAL_HEIGHT;
 
-      const distToBolt = Math.abs(cx - boltX);
-      const cloudGlow = flashPower > 0.05 && distToBolt < 210 ? flashPower * (1 - distToBolt / 210) : 0;
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(c.scale, c.scale);
-
-      // Soft lit top rim
-      ctx.fillStyle = biome.cloudHighlight;
-      ctx.beginPath();
-      for (let p = 0; p < c.puffs.length; p++) {
-        const pf = c.puffs[p];
-        ctx.moveTo(pf.ox + pf.rx, pf.oy - 3);
-        ctx.ellipse(pf.ox, pf.oy - 3, pf.rx, pf.ry, 0, 0, Math.PI * 2);
+    for (const tileX of [startTile - SKYLINE_TILE_W, startTile, startTile + SKYLINE_TILE_W]) {
+      const tx = tileX - scrollX;
+      if (tx + SKYLINE_TILE_W < -20 || tx > viewW + 20) continue;
+      ctx.drawImage(tileCanvas, tx, drawTop);
+      if (drawTop + VIRTUAL_HEIGHT < viewH) {
+        ctx.fillStyle = skirtColor;
+        ctx.fillRect(tx, drawTop + VIRTUAL_HEIGHT, SKYLINE_TILE_W, viewH - (drawTop + VIRTUAL_HEIGHT) + 12);
       }
-      ctx.fill();
-
-      // Main volumetric cloud body
-      ctx.fillStyle = biome.cloudColor;
-      ctx.beginPath();
-      for (let p = 0; p < c.puffs.length; p++) {
-        const pf = c.puffs[p];
-        ctx.moveTo(pf.ox + pf.rx, pf.oy);
-        ctx.ellipse(pf.ox, pf.oy, pf.rx, pf.ry, 0, 0, Math.PI * 2);
-      }
-      ctx.fill();
-
-      // Storm cloud under-belly shadow + lightning internal flash
-      if (cloudGlow > 0.04) {
-        ctx.fillStyle = `rgba(224, 242, 254, ${(0.55 * cloudGlow).toFixed(3)})`;
-        ctx.beginPath();
-        for (let p = 0; p < c.puffs.length; p++) {
-          const pf = c.puffs[p];
-          ctx.moveTo(pf.ox + pf.rx * 0.85, pf.oy + 2);
-          ctx.ellipse(pf.ox, pf.oy + 2, pf.rx * 0.85, pf.ry * 0.72, 0, 0, Math.PI * 2);
-        }
-        ctx.fill();
-      }
-      ctx.restore();
     }
   }
 
@@ -939,263 +1472,190 @@ export class GameRenderer {
   ): void {
     const rng = createRng(lightning.seed);
     const startX = w * lightning.xFrac;
-    const startY = Math.max(48, 72 + offsetY * 0.35);
-    const endY = Math.max(startY + 140, baseSkylineY - 28);
-    const segs = 9;
+    const startY = Math.max(46, 68 + offsetY * 0.35);
+    const endY = Math.max(startY + 135, baseSkylineY - 28);
+    const segs = 8;
     const stepY = (endY - startY) / segs;
 
     const pts: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
     let curX = startX;
     for (let i = 1; i <= segs; i++) {
-      curX += rng.range(-26, 26);
+      curX += rng.range(-24, 24);
       pts.push({ x: curX, y: startY + i * stepY });
     }
-
-    // Fork branch 1 & 2
-    const f1Start = pts[Math.min(3, pts.length - 1)];
-    const f2Start = pts[Math.min(5, pts.length - 1)];
+    const f1 = pts[Math.min(3, pts.length - 1)];
 
     ctx.save();
-    // Cloud source corona glow
-    const glow = ctx.createRadialGradient(startX, startY, 6, startX, startY, 110);
-    glow.addColorStop(0, `rgba(224, 242, 254, ${(0.62 * flashPower).toFixed(3)})`);
-    glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(startX, startY, 110, 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    const traceMain = () => {
+    const trace = () => {
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i].x, pts[i].y);
-      }
-      // Fork 1
-      ctx.moveTo(f1Start.x, f1Start.y);
-      ctx.lineTo(f1Start.x - 22, f1Start.y + stepY * 1.1);
-      ctx.lineTo(f1Start.x - 36, f1Start.y + stepY * 2.3);
-      // Fork 2
-      ctx.moveTo(f2Start.x, f2Start.y);
-      ctx.lineTo(f2Start.x + 24, f2Start.y + stepY * 1.2);
-      ctx.lineTo(f2Start.x + 34, f2Start.y + stepY * 2.2);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.moveTo(f1.x, f1.y);
+      ctx.lineTo(f1.x - 22, f1.y + stepY * 1.1);
+      ctx.lineTo(f1.x - 34, f1.y + stepY * 2.2);
     };
 
-    // Outer electric aura
-    ctx.strokeStyle = `rgba(125, 211, 252, ${(0.48 * flashPower).toFixed(3)})`;
-    ctx.lineWidth = 6.5;
-    traceMain();
+    ctx.strokeStyle = `rgba(125, 211, 252, ${(0.45 * flashPower).toFixed(2)})`;
+    ctx.lineWidth = 6;
+    trace();
     ctx.stroke();
 
-    // Inner bright core
-    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.95 * flashPower).toFixed(3)})`;
-    ctx.lineWidth = 2.2;
-    traceMain();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.95 * flashPower).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    trace();
     ctx.stroke();
-
     ctx.restore();
   }
 
-  private drawBuildingLayer(
-    ctx: CanvasRenderingContext2D,
-    buildings: BuildingDef[],
-    viewW: number,
-    viewH: number,
-    baseY: number,
-    scrollX: number,
-    timeSec: number,
-    baseColor: string,
-    _litColor: string,
-    _windowAlpha: number
-  ): void {
-    const startTile = Math.floor(scrollX / SKYLINE_TILE_W) * SKYLINE_TILE_W;
-    const tiles = [startTile - SKYLINE_TILE_W, startTile, startTile + SKYLINE_TILE_W];
-    const cached = buildings === this.farBuildings ? this.farTileCanvas : this.midTileCanvas;
-    const drawTop = baseY - 475;
-
-    for (const tileX of tiles) {
-      const tx = tileX - scrollX;
-      if (tx + SKYLINE_TILE_W < -20 || tx > viewW + 20) continue;
-      if (cached) {
-        ctx.drawImage(cached, tx, drawTop);
-        if (drawTop + VIRTUAL_HEIGHT < viewH) {
-          ctx.fillStyle = baseColor;
-          ctx.fillRect(tx, drawTop + VIRTUAL_HEIGHT, SKYLINE_TILE_W, viewH - (drawTop + VIRTUAL_HEIGHT) + 10);
-        }
-      }
-
-      // Draw only dynamic rooftop beacons and rising steam puffs
-      for (let i = 0; i < buildings.length; i++) {
-        const b = buildings[i];
-        const bx = b.x + tx;
-        if (bx + b.w < -20 || bx > viewW + 20) continue;
-        const topY = baseY - b.h;
-        if (b.hasSpire && b.hasBeacon) {
-          const sx = bx + b.w * 0.5;
-          const pulse = 0.45 + 0.55 * Math.sin(timeSec * 3.2 + b.beaconPhase);
-          ctx.fillStyle = `rgba(248, 113, 113, ${pulse.toFixed(2)})`;
-          ctx.beginPath();
-          ctx.arc(sx, topY - 30, 2.4, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        if (b.hasSmokestack) {
-          const px = bx + 16;
-          const puffT = (timeSec * 0.45 + b.beaconPhase) % 1;
-          ctx.fillStyle = `rgba(203, 213, 225, ${(0.24 * (1 - puffT)).toFixed(2)})`;
-          ctx.beginPath();
-          ctx.arc(px + 5 + puffT * 18, topY - 40 - puffT * 34, 6 + puffT * 9, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-  }
-
-  private drawRainWeather(
+  private drawWeather(
     ctx: CanvasRenderingContext2D,
     w: number,
-    h: number,
-    offsetY: number,
     stage: StageData,
-    dt: number
+    cameraX: number,
+    timeSec: number,
+    dt: number,
+    qualityScale: number
   ): void {
-    const biome = stage.biome;
+    const chapter = stage.biome;
     const isNarrow = w < 680;
-    const targetCount = isNarrow ? Math.round(biome.rainCount * 0.72) : biome.rainCount;
-    const count = Math.min(this.rainDrops.length, targetCount);
-    const groundHitY = offsetY + GROUND_Y;
-    const slant = -0.22;
+    const baseCount = isNarrow ? Math.round(chapter.weatherCount * 0.68) : chapter.weatherCount;
+    const count = Math.min(this.weatherDrops.length, Math.max(12, Math.round(baseCount * qualityScale)));
 
-    // Update raindrops & spawn tiny splashes on ground level
-    for (let i = 0; i < count; i++) {
-      const d = this.rainDrops[i];
-      d.x += d.speed * slant * dt;
-      d.y += d.speed * dt;
-      if (d.y > h + 15 || d.x < -30) {
-        if (d.depth === 1 && d.y >= groundHitY && d.y <= groundHitY + 26 && Math.random() < 0.35) {
-          const sp = this.rainSplashes[this.splashCursor];
-          this.splashCursor = (this.splashCursor + 1) % this.rainSplashes.length;
-          sp.active = true;
-          sp.x = d.x;
-          sp.y = groundHitY;
-          sp.life = 0.22;
-          sp.maxLife = 0.22;
+    if (chapter.weatherKind === 'rain') {
+      const slant = -0.22;
+      for (let i = 0; i < count; i++) {
+        const d = this.weatherDrops[i];
+        d.x += d.speed * slant * dt;
+        d.y += d.speed * dt;
+        if (d.y > VIRTUAL_HEIGHT + 40 || d.x < -30) {
+          d.x = Math.random() * (w + 160);
+          d.y = -20 - Math.random() * 40;
         }
-        d.x = Math.random() * (w + 180);
-        d.y = -20 - Math.random() * 40;
       }
-    }
-
-    // Batched stroke pass 1 (distant subtle rain)
-    ctx.save();
-    ctx.strokeStyle = biome.rainColor;
-    ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.45;
-    ctx.beginPath();
-    for (let i = 0; i < count; i++) {
-      const d = this.rainDrops[i];
-      if (d.depth !== 0) continue;
-      ctx.moveTo(d.x, d.y);
-      ctx.lineTo(d.x + d.len * slant, d.y + d.len);
-    }
-    ctx.stroke();
-
-    // Batched stroke pass 2 (foreground crisp rain)
-    ctx.lineWidth = 1.4;
-    ctx.globalAlpha = 0.78;
-    ctx.beginPath();
-    for (let i = 0; i < count; i++) {
-      const d = this.rainDrops[i];
-      if (d.depth !== 1) continue;
-      ctx.moveTo(d.x, d.y);
-      ctx.lineTo(d.x + d.len * slant, d.y + d.len);
-    }
-    ctx.stroke();
-
-    // Subtle rain splash crowns
-    ctx.lineWidth = 1.1;
-    for (let i = 0; i < this.rainSplashes.length; i++) {
-      const sp = this.rainSplashes[i];
-      if (!sp.active) continue;
-      sp.life -= dt;
-      if (sp.life <= 0) {
-        sp.active = false;
-        continue;
-      }
-      const p = 1 - sp.life / sp.maxLife;
-      ctx.globalAlpha = (1 - p) * 0.65;
-      const spread = 2 + p * 6;
-      const rise = Math.sin(p * Math.PI) * 4;
-      ctx.beginPath();
-      ctx.moveTo(sp.x, sp.y);
-      ctx.lineTo(sp.x - spread, sp.y - rise);
-      ctx.moveTo(sp.x, sp.y);
-      ctx.lineTo(sp.x + spread, sp.y - rise);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  private drawGear(
-    ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    r: number,
-    teeth: number,
-    angle: number
-  ): void {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
-    ctx.fill();
-    for (let i = 0; i < teeth; i++) {
-      const a = (i / teeth) * Math.PI * 2;
+      // Localized passing rain showers: some city stretches are clear, some sections pour rain
       ctx.save();
-      ctx.rotate(a);
-      ctx.fillRect(-r * 0.14, -r, r * 0.28, r * 0.25);
+      ctx.strokeStyle = chapter.weatherColor;
+      ctx.lineWidth = 1.35;
+      ctx.globalAlpha = 0.66;
+      ctx.beginPath();
+      let visibleDrops = 0;
+      for (let i = 0; i < count; i++) {
+        const d = this.weatherDrops[i];
+        const worldDropX = d.x + cameraX * 0.85;
+        // Two overlapping slow-drifting storm cells so rain starts and stops naturally across the stage
+        const stormBand =
+          0.5 * Math.sin(worldDropX * 0.0052 - timeSec * 0.42) +
+          0.5 * Math.sin(worldDropX * 0.0024 + timeSec * 0.28);
+        if (stormBand < 0.08) continue;
+        visibleDrops++;
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x + d.len * slant, d.y + d.len);
+      }
+      if (visibleDrops > 0) {
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (chapter.weatherKind === 'wind_leaves' || chapter.weatherKind === 'sandstorm') {
+      // Horizontal wind & desert sand streaks
+      for (let i = 0; i < count; i++) {
+        const d = this.weatherDrops[i];
+        d.x += d.speed * dt;
+        d.y += (chapter.weatherKind === 'sandstorm' ? 28 : 16) * dt;
+        if (d.x > w + 40) {
+          d.x = -30 - Math.random() * 60;
+          d.y = Math.random() * VIRTUAL_HEIGHT;
+        }
+        if (d.y > VIRTUAL_HEIGHT + 20) d.y = -10;
+      }
+      ctx.save();
+      ctx.strokeStyle = chapter.weatherColor;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const d = this.weatherDrops[i];
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x + d.len * 1.4, d.y + 2);
+      }
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // Snow, volcanic embers, or space stardust using ultra-fast fillRect
+      const upward = chapter.weatherKind === 'embers';
+      ctx.save();
+      ctx.fillStyle = chapter.weatherColor;
+      ctx.globalAlpha = 0.72;
+      for (let i = 0; i < count; i++) {
+        const d = this.weatherDrops[i];
+        d.y += (upward ? -d.speed : d.speed) * dt;
+        d.x += Math.sin(d.y * 0.03 + i) * 18 * dt;
+        if (upward && d.y < -15) {
+          d.y = VIRTUAL_HEIGHT + 20;
+          d.x = Math.random() * w;
+        } else if (!upward && d.y > VIRTUAL_HEIGHT + 25) {
+          d.y = -15;
+          d.x = Math.random() * w;
+        }
+        const sz = d.depth === 1 ? 3 : 2;
+        ctx.fillRect(d.x, d.y, sz, sz);
+      }
       ctx.restore();
     }
+  }
+
+  private drawWindZone(ctx: CanvasRenderingContext2D, wz: WindZone, timeSec: number): void {
+    ctx.save();
+    ctx.fillStyle = wz.forceX >= 0 ? 'rgba(255, 255, 255, 0.14)' : 'rgba(254, 240, 138, 0.14)';
+    ctx.fillRect(wz.x, wz.y, wz.w, wz.h);
+
+    const dir = wz.forceX >= 0 ? 1 : -1;
+    const speed = 220;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const rows = Math.max(3, Math.floor(wz.h / 48));
+    for (let r = 0; r < rows; r++) {
+      const y = wz.y + ((r + 0.5) / rows) * wz.h;
+      const offset = ((timeSec * speed + r * 55) % Math.max(40, wz.w - 36));
+      const sx = dir === 1 ? wz.x + offset : wz.x + wz.w - offset;
+      const ex = sx + dir * 28;
+      ctx.moveTo(sx, y);
+      ctx.lineTo(ex, y + (wz.forceY < -40 ? -6 : 0));
+      ctx.lineTo(ex - dir * 6, y - 5);
+      ctx.moveTo(ex, y + (wz.forceY < -40 ? -6 : 0));
+      ctx.lineTo(ex - dir * 6, y + 4);
+    }
+    ctx.stroke();
     ctx.restore();
   }
 
-  private drawGravityZone(
-    ctx: CanvasRenderingContext2D,
-    gz: GravityZone,
-    timeSec: number
-  ): void {
-    const grad = ctx.createLinearGradient(gz.x, gz.y, gz.x, gz.y + gz.h);
-    grad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
-    grad.addColorStop(0.5, 'rgba(129, 140, 248, 0.12)');
-    grad.addColorStop(1, 'rgba(56, 189, 248, 0.22)');
-    ctx.fillStyle = grad;
+  private drawGravityZone(ctx: CanvasRenderingContext2D, gz: GravityZone, timeSec: number): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
     ctx.fillRect(gz.x, gz.y, gz.w, gz.h);
-
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.strokeStyle = 'rgba(129, 140, 248, 0.5)';
     ctx.lineWidth = 1.5;
-    ctx.setLineDash([6, 6]);
     ctx.strokeRect(gz.x, gz.y, gz.w, gz.h);
-    ctx.setLineDash([]);
 
-    // Rising upward chevrons
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.6)';
     ctx.lineWidth = 2;
     const cols = Math.max(2, Math.floor(gz.w / 85));
+    ctx.beginPath();
     for (let c = 0; c < cols; c++) {
       const cx = gz.x + ((c + 0.5) / cols) * gz.w;
       for (let r = 0; r < 3; r++) {
-        const yOff = ((timeSec * 55 + r * 95) % (gz.h - 30));
+        const yOff = (timeSec * 55 + r * 95) % (gz.h - 30);
         const cy = gz.y + gz.h - 15 - yOff;
-        ctx.beginPath();
         ctx.moveTo(cx - 8, cy + 5);
         ctx.lineTo(cx, cy - 4);
         ctx.lineTo(cx + 8, cy + 5);
-        ctx.stroke();
       }
     }
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawPlatform25D(
@@ -1206,49 +1666,100 @@ export class GameRenderer {
     trapRadar: boolean,
     groundSkirtBottom: number
   ): void {
-    const biome = stage.biome;
+    const chapter = stage.biome;
     const depth = 7;
     const jitterX = p.triggered && !p.fallen ? (Math.random() - 0.5) * 6 : 0;
     const x = p.x + jitterX;
-    const y = p.y;
-    const isGroundSkirt = p.kind !== 'fake_floor' && p.origY + p.h >= VIRTUAL_HEIGHT - 2;
-    const drawH = isGroundSkirt
-      ? Math.max(p.h, groundSkirtBottom - p.origY)
-      : p.h;
+    const y = p.y + (p.bumpOffset ?? 0);
+    const isGroundSkirt = p.kind !== 'fake_floor' && p.kind !== 'quicksand' && p.kind !== 'mystery' && p.origY + p.h >= VIRTUAL_HEIGHT - 2;
+    const drawH = isGroundSkirt ? Math.max(p.h, groundSkirtBottom - p.origY) : p.h;
 
     ctx.save();
+
+    // Mario-style ? Mystery Block
+    if (p.kind === 'mystery') {
+      if (!p.used && this.warmGlowSprite) {
+        ctx.drawImage(this.warmGlowSprite, x + p.w * 0.5 - 32, y + p.h * 0.5 - 32, 64, 64);
+      }
+      ctx.fillStyle = p.used ? '#475569' : '#d97706';
+      ctx.fillRect(x, y, p.w, p.h);
+      ctx.fillStyle = p.used ? '#64748b' : '#fbbf24';
+      ctx.fillRect(x + 2, y + 2, p.w - 4, p.h - 6);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, p.w, p.h);
+      // Corner rivets
+      ctx.fillStyle = p.used ? '#334155' : '#92400e';
+      ctx.fillRect(x + 4, y + 4, 3, 3);
+      ctx.fillRect(x + p.w - 7, y + 4, 3, 3);
+      ctx.fillRect(x + 4, y + p.h - 7, 3, 3);
+      ctx.fillRect(x + p.w - 7, y + p.h - 7, 3, 3);
+      if (!p.used) {
+        ctx.fillStyle = '#fffbeb';
+        ctx.font = '800 18px Outfit, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', x + p.w * 0.5, y + p.h * 0.5 + 1);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Quicksand pit rendering
+    if (p.kind === 'quicksand') {
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(x, y, p.w, p.h);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(x, y, p.w, Math.min(28, p.h * 0.45));
+
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const waveShift = (timeSec * 22) % 24;
+      for (let wx = x + 6; wx < x + p.w - 14; wx += 24) {
+        const wy = y + 8 + Math.sin((wx + waveShift) * 0.14) * 2.5;
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx + 12, wy + 1);
+      }
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
     if (p.kind === 'fake_floor') {
       ctx.globalAlpha = trapRadar ? 0.65 : 0.94;
     }
 
-    // 2.5D Right/Bottom extrusion shadow
-    ctx.fillStyle = biome.platformSide;
-    ctx.beginPath();
-    ctx.moveTo(x + p.w, y);
-    ctx.lineTo(x + p.w + depth, y + depth);
-    ctx.lineTo(x + p.w + depth, y + drawH + depth);
-    ctx.lineTo(x + depth, y + drawH + depth);
-    ctx.lineTo(x, y + drawH);
-    ctx.closePath();
-    ctx.fill();
+    // 2.5D Right/Bottom extrusion shadow (only on non-ground-skirt ledges or rightmost edges)
+    if (!isGroundSkirt) {
+      ctx.fillStyle = chapter.platformSide;
+      ctx.beginPath();
+      ctx.moveTo(x + p.w, y);
+      ctx.lineTo(x + p.w + depth, y + depth);
+      ctx.lineTo(x + p.w + depth, y + drawH + depth);
+      ctx.lineTo(x + depth, y + drawH + depth);
+      ctx.lineTo(x, y + drawH);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-    // Front face (zero-GC layered fill + cached steel panel pattern)
+    // Front face fill
     if (p.kind === 'ice') {
       ctx.fillStyle = '#0ea5e9';
       ctx.fillRect(x, y, p.w, drawH);
       ctx.fillStyle = '#7dd3fc';
-      ctx.fillRect(x, y, p.w, Math.min(drawH * 0.55, 42));
+      ctx.fillRect(x, y, p.w, Math.min(drawH * 0.5, 40));
     } else if (p.kind === 'bounce') {
       ctx.fillStyle = '#1e293b';
       ctx.fillRect(x, y, p.w, drawH);
       ctx.fillStyle = '#475569';
       ctx.fillRect(x, y, p.w, Math.min(drawH * 0.55, 36));
     } else {
-      ctx.fillStyle = biome.platformFront;
+      ctx.fillStyle = chapter.platformFront;
       ctx.fillRect(x, y, p.w, drawH);
       if (drawH > 60) {
-        ctx.fillStyle = biome.platformSide;
-        ctx.globalAlpha = 0.42;
+        ctx.fillStyle = chapter.platformSide;
+        ctx.globalAlpha = 0.38;
         ctx.fillRect(x, y + Math.min(90, drawH * 0.45), p.w, drawH - Math.min(90, drawH * 0.45));
         ctx.globalAlpha = p.kind === 'fake_floor' ? (trapRadar ? 0.65 : 0.94) : 1;
       }
@@ -1258,7 +1769,7 @@ export class GameRenderer {
       }
     }
 
-    // Top 2.5D lip
+    // Top lip
     const topColor =
       p.kind === 'ice'
         ? '#e0f2fe'
@@ -1266,110 +1777,85 @@ export class GameRenderer {
         ? '#10b981'
         : p.kind === 'crumble'
         ? '#94a3b8'
-        : biome.platformTop;
+        : chapter.platformTop;
     ctx.fillStyle = topColor;
     ctx.fillRect(x, y, p.w, 8);
-
-    // Subtle top specular highlight + crisp foreground rim against city backdrop
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
     ctx.fillRect(x, y, p.w, 2);
-    ctx.strokeStyle = 'rgba(2, 6, 23, 0.72)';
-    ctx.lineWidth = 1.25;
-    ctx.strokeRect(x, y, p.w, drawH);
 
-    // Biome & kind surface details
+    if (!isGroundSkirt) {
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.65)';
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(x, y, p.w, drawH);
+    }
+
     if (p.kind === 'ice') {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
       for (let sx = x + 14; sx < x + p.w - 20; sx += 46) {
-        ctx.beginPath();
-        ctx.moveTo(sx, y + 8);
-        ctx.lineTo(sx + 16, y + 8);
-        ctx.lineTo(sx + 6, y + Math.min(p.h, 38));
-        ctx.lineTo(sx - 10, y + Math.min(p.h, 38));
-        ctx.closePath();
-        ctx.fill();
+        ctx.fillRect(sx, y + 10, 12, Math.min(18, drawH - 14));
       }
+    } else if (chapter.id === 'alpine_wind' && p.kind === 'solid') {
+      // Soft green turf overhang tufts
+      ctx.fillStyle = chapter.platformTop;
+      for (let gx = x + 6; gx < x + p.w - 14; gx += 22) {
+        ctx.fillRect(gx, y + 7, 10, 4);
+      }
+    } else if (chapter.id === 'orbital_space' && p.kind === 'solid' && !isGroundSkirt) {
+      // Sleek glowing energy rail under floating space decks
+      ctx.fillStyle = 'rgba(129, 140, 248, 0.72)';
+      ctx.fillRect(x + 8, y + drawH - 5, Math.max(8, p.w - 16), 3);
     } else if (p.kind === 'bounce') {
-      // Coiled spring pad on top
       const coilW = Math.min(p.w - 16, 68);
       const coilX = x + (p.w - coilW) * 0.5;
       const bounceLift = p.triggered ? Math.sin(timeSec * 30) * 3 : 0;
       ctx.fillStyle = '#34d399';
       ctx.fillRect(coilX, y - 6 + bounceLift, coilW, 7);
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2.5;
+    } else if (p.kind === 'trapdoor' && p.triggered) {
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(coilX + 8, y);
-      ctx.lineTo(coilX + coilW - 8, y - 4 + bounceLift);
+      ctx.moveTo(x + 1, y);
+      ctx.lineTo(x + 1, y + Math.min(drawH, 48));
+      ctx.moveTo(x + p.w - 1, y);
+      ctx.lineTo(x + p.w - 1, y + Math.min(drawH, 48));
       ctx.stroke();
-    } else {
-      // Rivets / panel lines
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-      for (let rx = x + 14; rx < x + p.w - 10; rx += 36) {
-        ctx.beginPath();
-        ctx.arc(rx, y + 16, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (p.kind === 'trapdoor') {
-        // Disguised hairline joint seam (only cracks visibly once triggered)
-        if (p.triggered) {
-          ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(x + 1, y);
-          ctx.lineTo(x + 1, y + Math.min(drawH, 48));
-          ctx.moveTo(x + p.w - 1, y);
-          ctx.lineTo(x + p.w - 1, y + Math.min(drawH, 48));
-          ctx.stroke();
-        }
-      } else if (p.kind === 'crumble') {
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(x + p.w * 0.35, y + 4);
-        ctx.lineTo(x + p.w * 0.45, y + p.h * 0.6);
-        ctx.lineTo(x + p.w * 0.62, y + p.h);
-        ctx.stroke();
-      }
+    } else if (p.kind === 'crumble') {
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x + p.w * 0.35, y + 4);
+      ctx.lineTo(x + p.w * 0.45, y + p.h * 0.6);
+      ctx.lineTo(x + p.w * 0.62, y + p.h);
+      ctx.stroke();
     }
 
     ctx.restore();
   }
 
-  private drawHazard(
-    ctx: CanvasRenderingContext2D,
-    h: Hazard,
-    stage: StageData,
-    timeSec: number,
-    _trapRadar: boolean
-  ): void {
+  private drawHazard(ctx: CanvasRenderingContext2D, h: Hazard, stage: StageData, timeSec: number): void {
     if (h.kind === 'sawblade') {
       const cx = h.x + h.w * 0.5;
       const cy = h.y + h.h * 0.5;
       const r = h.w * 0.5;
-
-      // Subtle red hazard aura
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.18)';
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.2)';
       ctx.beginPath();
-      ctx.arc(cx, cy, r + 5, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate(timeSec * 10 + h.angle);
+      ctx.rotate(timeSec * 5.8 + h.angle);
       ctx.fillStyle = '#e2e8f0';
-      const teeth = 10;
       ctx.beginPath();
-      for (let i = 0; i < teeth * 2; i++) {
+      for (let i = 0; i < 20; i++) {
         const rad = i % 2 === 0 ? r : r * 0.68;
-        const a = (i / (teeth * 2)) * Math.PI * 2;
+        const a = (i / 20) * Math.PI * 2;
         if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
         else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
       }
       ctx.closePath();
       ctx.fill();
-
-      ctx.fillStyle = '#dc2626';
+      ctx.fillStyle = stage.biome.hazardGlow;
       ctx.beginPath();
       ctx.arc(0, 0, r * 0.32, 0, Math.PI * 2);
       ctx.fill();
@@ -1377,10 +1863,58 @@ export class GameRenderer {
       return;
     }
 
-    // Spikes (static, pop_spike, ceiling_spike)
+    if (h.kind === 'geyser') {
+      const ventY = h.y + h.h;
+      // Basalt magma vent mouth
+      ctx.fillStyle = '#292524';
+      ctx.fillRect(h.x - 4, ventY - 8, h.w + 8, 10);
+      ctx.fillStyle = h.extendProgress > 0.02 ? '#fb923c' : '#7c2d12';
+      ctx.fillRect(h.x + 2, ventY - 6, h.w - 4, 5);
+
+      if (h.extendProgress > 0.02) {
+        const flameH = h.h * h.extendProgress;
+        const topY = ventY - flameH;
+        const flicker = Math.sin(timeSec * 28 + h.x) * 3;
+        ctx.fillStyle = h.active ? 'rgba(249, 115, 22, 0.88)' : 'rgba(251, 146, 60, 0.45)';
+        ctx.fillRect(h.x + flicker * 0.3, topY, h.w, flameH);
+        if (h.active) {
+          ctx.fillStyle = 'rgba(254, 240, 138, 0.86)';
+          ctx.fillRect(h.x + 7 + flicker * 0.5, topY + 6, Math.max(6, h.w - 14), Math.max(8, flameH - 10));
+        }
+      }
+      return;
+    }
+
+    if (h.kind === 'icicle') {
+      const count = 2;
+      const sw = h.w / count;
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const sx = h.x + i * sw;
+        const tipX = sx + sw * 0.5;
+        ctx.fillStyle = '#bae6fd';
+        ctx.beginPath();
+        ctx.moveTo(sx, h.y);
+        ctx.lineTo(tipX, h.y + h.h);
+        ctx.lineTo(sx + sw, h.y);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#f0f9ff';
+        ctx.beginPath();
+        ctx.moveTo(sx + 1, h.y);
+        ctx.lineTo(tipX, h.y + h.h);
+        ctx.lineTo(tipX, h.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Standard spikes, pop_spike, ceiling_spike
     const progress = h.extendProgress;
     if (progress <= 0.02) {
-      // Draw tiny flush slot indicator
       ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
       const slotY = h.dir === 'down' ? h.y : h.y + h.h - 3;
       ctx.fillRect(h.x + 2, slotY, h.w - 4, 3);
@@ -1390,7 +1924,6 @@ export class GameRenderer {
     const spikeCount = Math.max(2, Math.round(h.w / 14));
     const sw = h.w / spikeCount;
     const spikeH = h.h * progress;
-
     ctx.save();
     for (let i = 0; i < spikeCount; i++) {
       const sx = h.x + i * sw;
@@ -1398,7 +1931,6 @@ export class GameRenderer {
       const baseY = h.dir === 'down' ? h.y : h.y + h.h;
       const tipY = h.dir === 'down' ? h.y + spikeH : baseY - spikeH;
 
-      // Left sunlit bevel
       ctx.fillStyle = '#f1f5f9';
       ctx.beginPath();
       ctx.moveTo(sx, baseY);
@@ -1407,7 +1939,6 @@ export class GameRenderer {
       ctx.closePath();
       ctx.fill();
 
-      // Right shaded bevel
       ctx.fillStyle = '#64748b';
       ctx.beginPath();
       ctx.moveTo(tipX, baseY);
@@ -1416,47 +1947,133 @@ export class GameRenderer {
       ctx.closePath();
       ctx.fill();
 
-      // Blood-orange warning tip
       ctx.fillStyle = stage.biome.hazardGlow;
       ctx.beginPath();
-      if (h.dir === 'down') {
-        ctx.moveTo(sx + sw * 0.34, h.y + spikeH * 0.65);
-        ctx.lineTo(tipX, tipY);
-        ctx.lineTo(sx + sw * 0.66, h.y + spikeH * 0.65);
-      } else {
-        ctx.moveTo(sx + sw * 0.34, baseY - spikeH * 0.65);
-        ctx.lineTo(tipX, tipY);
-        ctx.lineTo(sx + sw * 0.66, baseY - spikeH * 0.65);
-      }
+      const midY = h.dir === 'down' ? h.y + spikeH * 0.65 : baseY - spikeH * 0.65;
+      ctx.moveTo(sx + sw * 0.34, midY);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(sx + sw * 0.66, midY);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
   }
 
-  private drawGoalDoor(
-    ctx: CanvasRenderingContext2D,
-    door: GoalDoor,
-    stage: StageData,
-    timeSec: number,
-    _trapRadar: boolean
-  ): void {
-    const x = door.x;
-    const y = door.y;
-    const w = door.w;
-    const h = door.h;
+  private drawCoin(ctx: CanvasRenderingContext2D, coin: Coin, timeSec: number): void {
+    const bob = coin.popTimer ? 0 : Math.sin(timeSec * 4.5 + coin.phase) * 3;
+    const cy = coin.y + bob;
+    const spin = Math.max(0.24, Math.abs(Math.cos(timeSec * 5 + coin.phase)));
+    const rx = 8 * spin;
+    const ry = 9.5;
 
-    // Subtle doorway glow
-    const glowColor = door.isFake ? 'rgba(244, 63, 94, 0.25)' : 'rgba(52, 211, 153, 0.26)';
-    const aura = ctx.createRadialGradient(x + w * 0.5, y + h * 0.5, 4, x + w * 0.5, y + h * 0.5, 46);
-    aura.addColorStop(0, glowColor);
-    aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = aura;
+    if (this.warmGlowSprite) {
+      ctx.drawImage(this.warmGlowSprite, coin.x - 18, cy - 18, 36, 36);
+    }
+
+    ctx.save();
+    ctx.fillStyle = '#f59e0b';
     ctx.beginPath();
-    ctx.arc(x + w * 0.5, y + h * 0.5, 46, 0, Math.PI * 2);
+    ctx.ellipse(coin.x, cy, rx + 1.5, ry + 1, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // If runaway triggered, draw animated scurrying legs!
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.ellipse(coin.x, cy, rx, ry - 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (spin > 0.45) {
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(coin.x - 1, cy - 5, 2, 10);
+    }
+    ctx.restore();
+  }
+
+  private drawCritter(
+    ctx: CanvasRenderingContext2D,
+    c: PatrolCritter,
+    stage: StageData,
+    timeSec: number
+  ): void {
+    ctx.save();
+    if (c.squashed) {
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(c.x - 3, c.y + c.h - 7, c.w + 6, 7);
+      ctx.restore();
+      return;
+    }
+
+    const wobble = Math.sin(timeSec * 12 + c.x * 0.1) * 2;
+    const bodyColor =
+      stage.chapterNumber === 4
+        ? '#0284c7'
+        : stage.chapterNumber === 5
+        ? '#dc2626'
+        : stage.chapterNumber === 6
+        ? '#6366f1'
+        : '#92400e';
+    const capColor =
+      stage.chapterNumber === 4
+        ? '#38bdf8'
+        : stage.chapterNumber === 5
+        ? '#fb923c'
+        : stage.chapterNumber === 6
+        ? '#a5b4fc'
+        : '#d97706';
+
+    // Feet
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(c.x + 3 + wobble, c.y + c.h - 5, 7, 5);
+    ctx.fillRect(c.x + c.w - 10 - wobble, c.y + c.h - 5, 7, 5);
+
+    // Classic mushroom/beetle dome cap
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.roundRect(c.x + 2, c.y + 8, c.w - 4, c.h - 11, 5);
+    ctx.fill();
+
+    ctx.fillStyle = capColor;
+    ctx.beginPath();
+    ctx.roundRect(c.x, c.y, c.w, 12, [9, 9, 4, 4]);
+    ctx.fill();
+
+    // Angry eyes
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(c.x + 5, c.y + 10, 5, 5);
+    ctx.fillRect(c.x + c.w - 10, c.y + 10, 5, 5);
+    ctx.fillStyle = '#0f172a';
+    const look = c.vx >= 0 ? 2 : 0;
+    ctx.fillRect(c.x + 6 + look, c.y + 12, 2.5, 2.5);
+    ctx.fillRect(c.x + c.w - 9 + look, c.y + 12, 2.5, 2.5);
+
+    ctx.restore();
+  }
+
+  private drawGoalDoor(ctx: CanvasRenderingContext2D, door: GoalDoor, stage: StageData, timeSec: number): void {
+    const { x, y, w, h } = door;
+
+    // Classic Mario-style flagpole beside the real exit door
+    if (!door.isFake) {
+      const poleX = x + w + 12;
+      const poleTop = y - 28;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(poleX, poleTop, 3, h + 28);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(poleX + 1.5, poleTop, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      const wave = Math.sin(timeSec * 6) * 2;
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.moveTo(poleX + 3, poleTop + 5);
+      ctx.lineTo(poleX + 23, poleTop + 11 + wave);
+      ctx.lineTo(poleX + 3, poleTop + 19);
+      ctx.closePath();
+      ctx.fill();
+      if (this.warmGlowSprite) {
+        ctx.drawImage(this.warmGlowSprite, x + w * 0.5 - 48, y + h * 0.5 - 48, 96, 96);
+      }
+    }
+
     if (door.runawayTriggered && door.runawayProgress < 1) {
       const stride = Math.sin(door.legPhase * 18) * 7;
       ctx.strokeStyle = '#f8fafc';
@@ -1470,54 +2087,27 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // 2.5D Door frame
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.roundRect(x - 3, y - 3, w + 6, h + 3, [12, 12, 2, 2]);
-    ctx.fill();
-
-    // Door body
-    const doorGrad = ctx.createLinearGradient(x, y, x, y + h);
-    if (door.isFake) {
-      doorGrad.addColorStop(0, '#fb7185');
-      doorGrad.addColorStop(1, '#9f1239');
+    const sprite = door.isFake ? this.fakeDoorSprite : this.normalDoorSprite;
+    if (sprite) {
+      ctx.drawImage(sprite, x - 7, y - 7);
     } else {
-      doorGrad.addColorStop(0, '#34d399');
-      doorGrad.addColorStop(1, '#059669');
+      ctx.fillStyle = door.isFake ? '#e11d48' : '#10b981';
+      ctx.fillRect(x, y, w, h);
     }
-    ctx.fillStyle = doorGrad;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, [10, 10, 0, 0]);
-    ctx.fill();
 
-    // Inner recessed arch
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
-    ctx.beginPath();
-    ctx.roundRect(x + 7, y + 8, w - 14, h - 14, [7, 7, 0, 0]);
-    ctx.fill();
-
-    // Door handle or comical eyes when running away
     if (door.runawayTriggered && door.runawayProgress < 1) {
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(x + 14, y + 22, 4, 0, Math.PI * 2);
-      ctx.arc(x + w - 14, y + 22, 4, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(x + 11, y + 18, 6, 6);
+      ctx.fillRect(x + w - 17, y + 18, 6, 6);
       ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(x + 13, y + 22, 2, 0, Math.PI * 2);
-      ctx.arc(x + w - 15, y + 22, 2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(x + 12, y + 20, 3, 3);
+      ctx.fillRect(x + w - 16, y + 20, 3, 3);
     } else {
-      // Shimmering doorknob / beacon
       const pulse = 0.75 + Math.sin(timeSec * 5) * 0.25;
-      ctx.fillStyle = `rgba(254, 240, 138, ${pulse})`;
-      ctx.beginPath();
-      ctx.arc(x + w - 10, y + h * 0.56, 3.5, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = `rgba(254, 240, 138, ${pulse.toFixed(2)})`;
+      ctx.fillRect(x + w - 13, y + h * 0.52, 6, 6);
 
-      // Subtle arrow sign above real exit on stage 1
-      if (stage.stageNumber === 1 && !door.isFake) {
+      if (stage.stageInChapter === 1 && !door.isFake) {
         const bob = Math.sin(timeSec * 4) * 3;
         ctx.fillStyle = '#34d399';
         ctx.beginPath();
@@ -1536,7 +2126,6 @@ export class GameRenderer {
     accentColor: string,
     timeSec: number
   ): void {
-    // Trailing scarf (drawn behind character)
     if (p.scarfNodes.length >= 2) {
       ctx.save();
       ctx.strokeStyle = '#ef4444';
@@ -1547,15 +2136,6 @@ export class GameRenderer {
       ctx.moveTo(p.scarfNodes[0].x, p.scarfNodes[0].y);
       for (let i = 1; i < p.scarfNodes.length; i++) {
         ctx.lineTo(p.scarfNodes[i].x, p.scarfNodes[i].y);
-      }
-      ctx.stroke();
-
-      ctx.strokeStyle = '#fca5a5';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(p.scarfNodes[0].x, p.scarfNodes[0].y - 1);
-      for (let i = 1; i < Math.min(3, p.scarfNodes.length); i++) {
-        ctx.lineTo(p.scarfNodes[i].x, p.scarfNodes[i].y - 1);
       }
       ctx.stroke();
       ctx.restore();
@@ -1577,7 +2157,6 @@ export class GameRenderer {
     const h = PLAYER_H;
     const stride = p.grounded && Math.abs(p.vx) > 15 ? Math.sin(p.walkDist * 0.14) * 5 : 0;
 
-    // Legs
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 4.5;
     ctx.lineCap = 'round';
@@ -1588,32 +2167,27 @@ export class GameRenderer {
     ctx.lineTo(4 + stride, -1);
     ctx.stroke();
 
-    // Torso / adventurer tunic
     ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
     ctx.roundRect(-w * 0.44, -h + 11, w * 0.88, h - 18, 5);
     ctx.fill();
 
-    // Vest / belt accent
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(-w * 0.42, -13, w * 0.84, 5);
     ctx.fillStyle = accentColor;
     ctx.fillRect(-3, -13, 6, 5);
 
-    // Head
     ctx.fillStyle = '#fde68a';
     ctx.beginPath();
     ctx.roundRect(-w * 0.46, -h, w * 0.92, 16, 6);
     ctx.fill();
 
-    // Adventurer cap / helmet visor
     ctx.fillStyle = '#ef4444';
     ctx.beginPath();
     ctx.roundRect(-w * 0.5, -h - 2, w, 7, 4);
     ctx.fill();
     ctx.fillRect(p.facing === 1 ? 0 : -w * 0.62, -h + 2, w * 0.62, 3);
 
-    // Expressive eyes
     const blinking = p.blinkTimer > 0 && p.blinkTimer < 0.11;
     const lookX = p.facing * 1.8;
     if (blinking && !p.dead && !p.panicked) {
@@ -1626,7 +2200,6 @@ export class GameRenderer {
       ctx.lineTo(6 + lookX, -h + 10);
       ctx.stroke();
     } else if (p.dead) {
-      // Comical X eyes
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
@@ -1640,7 +2213,7 @@ export class GameRenderer {
       ctx.lineTo(2, -h + 12);
       ctx.stroke();
     } else {
-      const eyeR = p.panicked ? 3.2 : 2.3;
+      const eyeR = p.panicked || p.inQuicksand ? 3.2 : 2.3;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(-4 + lookX, -h + 10, eyeR, 0, Math.PI * 2);
@@ -1648,24 +2221,17 @@ export class GameRenderer {
       ctx.fill();
 
       ctx.fillStyle = '#0f172a';
-      const pupilR = p.panicked ? 1.2 : 1.4;
       ctx.beginPath();
-      ctx.arc(-4 + lookX * 1.3, -h + 10, pupilR, 0, Math.PI * 2);
-      ctx.arc(4 + lookX * 1.3, -h + 10, pupilR, 0, Math.PI * 2);
+      ctx.arc(-4 + lookX * 1.3, -h + 10, 1.3, 0, Math.PI * 2);
+      ctx.arc(4 + lookX * 1.3, -h + 10, 1.3, 0, Math.PI * 2);
       ctx.fill();
 
-      // Panicked open mouth + sweat drop
-      if (p.panicked) {
+      if (p.panicked || p.inQuicksand) {
         ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(lookX, -h + 14.5, 2, 0, Math.PI * 2);
-        ctx.fill();
-
+        ctx.fillRect(lookX - 1.5, -h + 13, 3, 3);
         const sweatDrop = (timeSec * 20) % 6;
         ctx.fillStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.arc(-p.facing * 11, -h + 5 + sweatDrop, 2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(-p.facing * 11, -h + 4 + sweatDrop, 3, 4);
       }
     }
 
@@ -1678,9 +2244,7 @@ export class GameRenderer {
       if (!p.active) continue;
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
     }
     ctx.globalAlpha = 1;
   }
@@ -1696,13 +2260,10 @@ export class GameRenderer {
   ): void {
     const pulse = 0.55 + Math.sin(timeSec * 7) * 0.35;
     ctx.save();
-    ctx.strokeStyle = `rgba(248, 113, 113, ${pulse})`;
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = `rgba(248, 113, 113, ${pulse.toFixed(2)})`;
+    ctx.lineWidth = 2;
     ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = `rgba(239, 68, 68, ${0.85})`;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.fillText(label, x, Math.max(14, y - 7));
     ctx.restore();

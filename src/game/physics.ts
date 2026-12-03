@@ -1,4 +1,4 @@
-import { Platform } from './types';
+import { Platform, WindZone } from './types';
 
 export interface MovingStepResult {
   prevX: number;
@@ -51,10 +51,6 @@ export interface HorizontalClipCheckParams {
   dt: number;
 }
 
-/**
- * Prevents top/bottom surface overlaps caused by rising/descending platforms
- * (or minor ledge clips) from triggering horizontal wall-ejection.
- */
 export function shouldSkipHorizontalPushout(p: HorizontalClipCheckParams): boolean {
   const stepAllowance = Math.max(8, Math.abs(p.platVy) * p.dt + 6);
   if (p.gravityDir === 1) {
@@ -93,11 +89,6 @@ export interface VerticalCollisionParams {
 
 export type VerticalResolution = 'top' | 'bottom' | 'none';
 
-/**
- * Resolves vertical collision against a platform using previous-frame relative
- * positions and relative velocity so a rising up/down platform never teleports
- * a jumping player underneath the floor.
- */
 export function resolveVerticalPlatformCollision(
   p: VerticalCollisionParams
 ): VerticalResolution {
@@ -132,4 +123,119 @@ export function resolveVerticalPlatformCollision(
     return 'top';
   }
   return p.vy <= p.platVy ? 'bottom' : 'top';
+}
+
+export function computeWindForceAt(
+  windZones: readonly WindZone[],
+  px: number,
+  py: number,
+  playerW: number,
+  playerH: number,
+  timeSec: number
+): { fx: number; fy: number; intensity: number } {
+  const cx = px + playerW * 0.5;
+  const cy = py + playerH * 0.5;
+  let fx = 0;
+  let fy = 0;
+  let intensity = 0;
+
+  for (let i = 0; i < windZones.length; i++) {
+    const wz = windZones[i];
+    if (cx >= wz.x && cx <= wz.x + wz.w && cy >= wz.y && cy <= wz.y + wz.h) {
+      const pulse = wz.pulsing ? 0.58 + 0.42 * Math.sin(timeSec * 2.4 + wz.x * 0.01) : 1;
+      fx += wz.forceX * pulse;
+      fy += wz.forceY * pulse;
+      intensity = Math.max(intensity, pulse);
+    }
+  }
+  return { fx, fy, intensity };
+}
+
+export interface GeyserState {
+  phaseName: 'dormant' | 'telegraph' | 'erupting';
+  extendProgress: number;
+  active: boolean;
+}
+
+export function computeGeyserState(
+  timeSec: number,
+  phase: number,
+  cycleDuration = 3.2
+): GeyserState {
+  const safeCycle = Math.max(1.6, cycleDuration);
+  const t = ((timeSec + phase) % safeCycle + safeCycle) % safeCycle;
+  const norm = t / safeCycle;
+
+  // 0.00..0.44 dormant, 0.44..0.64 glowing telegraph, 0.64..0.94 full eruption, 0.94..1.0 retract
+  if (norm < 0.44) {
+    return { phaseName: 'dormant', extendProgress: 0, active: false };
+  }
+  if (norm < 0.64) {
+    const p = (norm - 0.44) / 0.2;
+    return { phaseName: 'telegraph', extendProgress: 0.14 * p, active: false };
+  }
+  if (norm < 0.92) {
+    const p = Math.min(1, (norm - 0.64) / 0.08);
+    return { phaseName: 'erupting', extendProgress: 0.25 + 0.75 * p, active: true };
+  }
+  const p = 1 - (norm - 0.92) / 0.08;
+  return { phaseName: 'erupting', extendProgress: Math.max(0, p), active: p > 0.35 };
+}
+
+export function findFloorYBelow(
+  platforms: readonly Platform[],
+  hx: number,
+  hw: number,
+  hazardBottomY: number,
+  fallbackY: number
+): number {
+  let bestY = fallbackY;
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (p.fallen || p.kind === 'fake_floor' || p.kind === 'quicksand') continue;
+    if (hx + hw > p.x + 2 && hx < p.x + p.w - 2 && p.y >= hazardBottomY - 6) {
+      if (p.y < bestY) {
+        bestY = p.y;
+      }
+    }
+  }
+  return bestY;
+}
+
+export type CritterHitResult = 'none' | 'stomp' | 'hurt';
+
+export function resolveCritterInteraction(params: {
+  px: number;
+  py: number;
+  playerW: number;
+  playerH: number;
+  prevPy: number;
+  vy: number;
+  gravityDir: 1 | -1;
+  cx: number;
+  cy: number;
+  cw: number;
+  ch: number;
+}): CritterHitResult {
+  const { px, py, playerW, playerH, prevPy, vy, gravityDir, cx, cy, cw, ch } = params;
+  const overlap =
+    px + playerW - 3 > cx + 2 &&
+    px + 3 < cx + cw - 2 &&
+    py + playerH - 2 > cy + 2 &&
+    py + 2 < cy + ch - 2;
+  if (!overlap) return 'none';
+
+  if (gravityDir === 1) {
+    const prevBottom = prevPy + playerH;
+    const isFallingOnto = vy > 20 && prevBottom <= cy + ch * 0.55;
+    if (isFallingOnto || (vy >= 0 && py + playerH <= cy + ch * 0.45)) {
+      return 'stomp';
+    }
+  } else {
+    const prevTop = prevPy;
+    if (vy < -20 && prevTop >= cy + ch * 0.45) {
+      return 'stomp';
+    }
+  }
+  return 'hurt';
 }

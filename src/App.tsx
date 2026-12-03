@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import { AdOverlay, PauseModal, StageClearModal } from './components/Modals';
 import { TitleOverlay } from './components/TitleOverlay';
 import { ActiveAdSession, AdManager } from './game/adManager';
 import { SoundEngine } from './game/audio';
+import { TOTAL_STAGES } from './game/biomes';
 import { GameEngine } from './game/engine';
 import {
+  getNextChapterLockInfo,
+  getTotalStars,
   loadSaveData,
   persistSaveData,
   recordStageClear,
@@ -23,6 +26,8 @@ export default function App() {
   const saveRef = useRef<SaveData>(saveData);
   saveRef.current = saveData;
 
+  const totalStars = useMemo(() => getTotalStars(saveData), [saveData]);
+
   const [showLevelSelect, setShowLevelSelect] = useState(false);
   const [adSession, setAdSession] = useState<ActiveAdSession | null>(null);
   const [clearSummary, setClearSummary] = useState<{
@@ -36,15 +41,25 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     gameState: 'title',
     stageNumber: saveData.currentStage,
-    stageTitle: 'First Step',
-    biomeName: 'Sunset Construction',
-    biomeId: 'construction',
+    chapterNumber: 1,
+    stageInChapter: 1,
+    stageCountInChapter: 10,
+    stageTitle: 'First Drop',
+    biomeName: 'Storm City',
+    biomeId: 'city_rain',
     stageDeaths: 0,
     totalDeaths: saveData.totalDeaths,
+    totalStars: getTotalStars(saveData),
+    coinsCollected: 0,
+    totalCoins: 0,
     elapsedMs: 0,
     trapRadarActive: false,
     skipHighlighted: false,
-    highestUnlocked: saveData.highestUnlocked,
+    inBonusRoom: false,
+    bonusRoomTitle: null,
+    onEntryPipe: false,
+    checkpointReached: false,
+    nextChapterRequiredStars: 12,
     lastClearStats: null,
   }));
 
@@ -57,12 +72,11 @@ export default function App() {
   const adSessionRef = useRef(adSession);
   adSessionRef.current = adSession;
 
-  // Sync mute state on mount
   useEffect(() => {
-    SoundEngine.setMuted(saveData.muted);
-  }, [saveData.muted]);
+    SoundEngine.setMusicEnabled(saveData.musicEnabled);
+    SoundEngine.setSoundEnabled(saveData.soundEnabled);
+  }, [saveData.musicEnabled, saveData.soundEnabled]);
 
-  // Subscribe to AdManager simulated ad overlay
   useEffect(() => {
     return AdManager.subscribe((session) => {
       setAdSession(session);
@@ -72,15 +86,22 @@ export default function App() {
     });
   }, []);
 
-  // Initialize Canvas & GameEngine once
+  useEffect(() => {
+    engineRef.current?.setModalOpen(showLevelSelect || adSession !== null);
+  }, [showLevelSelect, adSession]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const initialSave = saveRef.current;
-    const autostart =
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('autostart') === '1';
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const autostart = params?.get('autostart') === '1';
+    const previewChapter = Number(params?.get('chapter') || 0);
+    const startStageNum =
+      previewChapter >= 1 && previewChapter <= 6
+        ? (previewChapter - 1) * 10 + 1
+        : initialSave.currentStage;
 
     const engine = new GameEngine(canvas, {
       onHudUpdate: (snapshot) => {
@@ -96,6 +117,7 @@ export default function App() {
       onStageCleared: (stageNumber, deathsOnStage, timeMs) => {
         const result = recordStageClear(saveRef.current, stageNumber, deathsOnStage, timeMs);
         setSaveData(result.save);
+        engineRef.current?.setProgressTotals(result.save.totalDeaths, getTotalStars(result.save));
         AdManager.markStageCompleted();
         AdManager.notifyGameplayStop();
         setClearSummary({
@@ -109,7 +131,7 @@ export default function App() {
     });
 
     engineRef.current = engine;
-    engine.loadStage(initialSave.currentStage, initialSave.totalDeaths, initialSave.highestUnlocked);
+    engine.loadStage(startStageNum, initialSave.totalDeaths, getTotalStars(initialSave));
     engine.resize(window.innerWidth, window.innerHeight);
 
     if (autostart) {
@@ -149,7 +171,7 @@ export default function App() {
     persistSaveData(nextSave);
     setSaveData(nextSave);
 
-    engine.loadStage(stageNumber, nextSave.totalDeaths, nextSave.highestUnlocked);
+    engine.loadStage(stageNumber, nextSave.totalDeaths, getTotalStars(nextSave));
     engine.setGameState('playing');
     AdManager.notifyGameplayStart();
   }, []);
@@ -182,18 +204,42 @@ export default function App() {
     AdManager.notifyGameplayStart();
   }, []);
 
-  const handleToggleMute = useCallback(() => {
-    const nextMuted = !saveRef.current.muted;
-    SoundEngine.setMuted(nextMuted);
-    if (!nextMuted) SoundEngine.playClick();
-    const nextSave: SaveData = { ...saveRef.current, muted: nextMuted };
+  const handleToggleMusic = useCallback(() => {
+    const nextMusic = !saveRef.current.musicEnabled;
+    SoundEngine.unlock();
+    SoundEngine.setMusicEnabled(nextMusic);
+    SoundEngine.playClick();
+    const nextSave: SaveData = {
+      ...saveRef.current,
+      musicEnabled: nextMusic,
+      muted: !nextMusic && !saveRef.current.soundEnabled,
+    };
+    persistSaveData(nextSave);
+    setSaveData(nextSave);
+  }, []);
+
+  const handleToggleSound = useCallback(() => {
+    const nextSound = !saveRef.current.soundEnabled;
+    SoundEngine.unlock();
+    SoundEngine.setSoundEnabled(nextSound);
+    if (nextSound) SoundEngine.playClick();
+    const nextSave: SaveData = {
+      ...saveRef.current,
+      soundEnabled: nextSound,
+      muted: !saveRef.current.musicEnabled && !nextSound,
+    };
     persistSaveData(nextSave);
     setSaveData(nextSave);
   }, []);
 
   const handleNextStage = useCallback(() => {
     const current = clearSummary?.stageNumber ?? hud.stageNumber;
-    const nextStageNum = Math.min(500, current + 1);
+    const lockInfo = getNextChapterLockInfo(saveRef.current, current);
+    if (lockInfo?.locked) {
+      setShowLevelSelect(true);
+      return;
+    }
+    const nextStageNum = Math.min(TOTAL_STAGES, current + 1);
     AdManager.showInterstitialIfDue(() => {
       startStage(nextStageNum);
     });
@@ -213,7 +259,7 @@ export default function App() {
   }, [hud.trapRadarActive]);
 
   const handleWatchSkipAd = useCallback(() => {
-    if (hud.stageNumber >= 500) return;
+    if (hud.stageNumber >= TOTAL_STAGES) return;
     SoundEngine.playClick();
     const engine = engineRef.current;
     const wasPlaying = gameStateRef.current === 'playing';
@@ -223,21 +269,17 @@ export default function App() {
     AdManager.showRewardedSkipStage(() => {
       const updated = unlockNextViaSkip(saveRef.current, currentStage);
       setSaveData(updated);
-      startStage(Math.min(500, currentStage + 1));
+      startStage(updated.currentStage);
     });
   }, [hud.stageNumber, startStage]);
 
-  const handleFinishAd = useCallback(
-    (completed: boolean) => {
-      AdManager.finishCurrentSimulatedAd(completed);
-      if (!completed && gameStateRef.current === 'paused' && !showLevelSelectRef.current) {
-        engineRef.current?.setGameState('playing');
-      }
-    },
-    []
-  );
+  const handleFinishAd = useCallback((completed: boolean) => {
+    AdManager.finishCurrentSimulatedAd(completed);
+    if (!completed && gameStateRef.current === 'paused' && !showLevelSelectRef.current) {
+      engineRef.current?.setGameState('playing');
+    }
+  }, []);
 
-  // Unified keyboard + focus-loss hygiene
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       SoundEngine.unlock();
@@ -281,7 +323,13 @@ export default function App() {
 
       if (e.code === 'KeyM') {
         e.preventDefault();
-        handleToggleMute();
+        handleToggleMusic();
+        return;
+      }
+
+      if (e.code === 'KeyN') {
+        e.preventDefault();
+        handleToggleSound();
         return;
       }
 
@@ -305,61 +353,79 @@ export default function App() {
 
     const onBlurOrHide = () => {
       engineRef.current?.clearInputs();
+      if (document.hidden) {
+        SoundEngine.setMusicActive(false);
+      } else if (gameStateRef.current === 'playing' && !showLevelSelectRef.current && !adSessionRef.current) {
+        SoundEngine.setMusicActive(true);
+      }
     };
 
+    const onUnlockGesture = () => {
+      SoundEngine.unlock();
+    };
+
+    window.addEventListener('pointerdown', onUnlockGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', onUnlockGesture, { capture: true, passive: true });
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlurOrHide);
     document.addEventListener('visibilitychange', onBlurOrHide);
 
     return () => {
+      window.removeEventListener('pointerdown', onUnlockGesture, { capture: true });
+      window.removeEventListener('touchstart', onUnlockGesture, { capture: true });
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlurOrHide);
       document.removeEventListener('visibilitychange', onBlurOrHide);
     };
-  }, [handleNextStage, handlePause, handleRestart, handleStartFromTitle, handleToggleMute]);
+  }, [handleNextStage, handlePause, handleRestart, handleStartFromTitle, handleToggleMusic, handleToggleSound]);
+
+  const nextChapterLock = clearSummary
+    ? getNextChapterLockInfo(saveData, clearSummary.stageNumber)
+    : null;
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-slate-950">
-      {/* Isolated Full-Viewport 2.5D Canvas */}
-      <canvas
-        ref={canvasRef}
-        data-testid="game-canvas"
-        className="block w-full h-full"
-      />
+      <canvas ref={canvasRef} data-testid="game-canvas" className="block w-full h-full" />
 
-      {/* Title Screen */}
       {hud.gameState === 'title' && (
         <TitleOverlay
           currentStage={saveData.currentStage}
-          highestUnlocked={saveData.highestUnlocked}
+          totalStars={totalStars}
           totalDeaths={saveData.totalDeaths}
-          muted={saveData.muted}
+          musicEnabled={saveData.musicEnabled}
+          soundEnabled={saveData.soundEnabled}
           onStart={handleStartFromTitle}
-          onOpenStages={() => {
+          onOpenChapters={() => {
             SoundEngine.playClick();
             setShowLevelSelect(true);
           }}
-          onToggleMute={handleToggleMute}
+          onToggleMusic={handleToggleMusic}
+          onToggleSound={handleToggleSound}
         />
       )}
 
-      {/* Active Gameplay HUD */}
       {hud.gameState === 'playing' && (
         <GameHud
           hud={hud}
-          muted={saveData.muted}
+          musicEnabled={saveData.musicEnabled}
+          soundEnabled={saveData.soundEnabled}
           onRestart={handleRestart}
           onPause={handlePause}
-          onToggleMute={handleToggleMute}
-          onOpenStages={() => {
+          onToggleMusic={handleToggleMusic}
+          onToggleSound={handleToggleSound}
+          onOpenChapters={() => {
             SoundEngine.playClick();
             engineRef.current?.setGameState('paused');
             setShowLevelSelect(true);
           }}
           onWatchRadarAd={handleWatchRadarAd}
           onWatchSkipAd={handleWatchSkipAd}
+          onEnterPipe={() => {
+            SoundEngine.unlock();
+            engineRef.current?.tryEnterPipe();
+          }}
           onTouchControl={(ctrl, pressed) => {
             if (pressed) SoundEngine.unlock();
             engineRef.current?.setTouchInput(ctrl, pressed);
@@ -367,14 +433,19 @@ export default function App() {
         />
       )}
 
-      {/* Pause Modal */}
       {hud.gameState === 'paused' && !showLevelSelect && !adSession && (
         <PauseModal
-          stageNumber={hud.stageNumber}
+          chapterNumber={hud.chapterNumber}
+          stageInChapter={hud.stageInChapter}
+          stageCountInChapter={hud.stageCountInChapter}
           biomeName={hud.biomeName}
+          musicEnabled={saveData.musicEnabled}
+          soundEnabled={saveData.soundEnabled}
+          onToggleMusic={handleToggleMusic}
+          onToggleSound={handleToggleSound}
           onResume={handlePause}
           onRestart={handleRestart}
-          onOpenStages={() => {
+          onOpenChapters={() => {
             SoundEngine.playClick();
             setShowLevelSelect(true);
           }}
@@ -385,7 +456,6 @@ export default function App() {
         />
       )}
 
-      {/* Stage Clear Modal */}
       {hud.gameState === 'gameover' && clearSummary && !showLevelSelect && !adSession && (
         <StageClearModal
           stageNumber={clearSummary.stageNumber}
@@ -393,16 +463,16 @@ export default function App() {
           deathsOnStage={clearSummary.deathsOnStage}
           stars={clearSummary.stars}
           isNewBest={clearSummary.isNewBest}
+          nextChapterLock={nextChapterLock}
           onNextStage={handleNextStage}
           onReplay={handleRestart}
-          onOpenStages={() => {
+          onOpenChapters={() => {
             SoundEngine.playClick();
             setShowLevelSelect(true);
           }}
         />
       )}
 
-      {/* Paginated 1–500 Level Select Modal */}
       {showLevelSelect && (
         <LevelSelectModal
           saveData={saveData}
@@ -415,8 +485,13 @@ export default function App() {
         />
       )}
 
-      {/* Simulated AdSense H5 / Portal Ad Overlay */}
-      {adSession && <AdOverlay session={adSession} onFinish={handleFinishAd} />}
+      {adSession && (
+        <AdOverlay
+          key={`${adSession.kind}-${adSession.title}`}
+          session={adSession}
+          onFinish={handleFinishAd}
+        />
+      )}
     </main>
   );
 }

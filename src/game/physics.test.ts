@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeGeyserState,
   computeMovingPlatformStep,
+  computeWindForceAt,
+  findFloorYBelow,
+  resolveCritterInteraction,
   resolveVerticalPlatformCollision,
   shouldSkipHorizontalPushout,
 } from './physics';
@@ -40,7 +44,6 @@ test('rising up/down platform does not trigger horizontal wall-ejection when lan
   });
   assert.equal(skip, true);
 
-  // Genuine side wall collision against a tall hurdle must NOT be skipped
   const hitWall = shouldSkipHorizontalPushout({
     py: 386,
     playerH: 34,
@@ -57,7 +60,6 @@ test('rising up/down platform does not trigger horizontal wall-ejection when lan
 });
 
 test('short-hopping or standing on a rising floor resolves to top instead of teleporting underneath', () => {
-  // Player released jump early (vy = -58) while floor rose up into their feet
   const res = resolveVerticalPlatformCollision({
     px: 420,
     py: 268,
@@ -75,7 +77,6 @@ test('short-hopping or standing on a rising floor resolves to top instead of tel
   });
   assert.equal(res, 'top');
 
-  // Player jumping from below into the underside of a platform must still head-bonk
   const headBonk = resolveVerticalPlatformCollision({
     px: 420,
     py: 322,
@@ -111,4 +112,93 @@ test('swept top landing catches fast falls onto thin moving platforms', () => {
     prevPlatY: 302,
   });
   assert.equal(res, 'top');
+});
+
+test('wind zones apply directional push force only inside zone bounds', () => {
+  const zones = [
+    { id: 'w1', x: 300, y: 120, w: 220, h: 300, forceX: 460, forceY: -140, pulsing: false },
+  ];
+  const outside = computeWindForceAt(zones, 100, 380, 24, 34, 1.0);
+  assert.equal(outside.fx, 0);
+  assert.equal(outside.intensity, 0);
+
+  const inside = computeWindForceAt(zones, 360, 260, 24, 34, 1.0);
+  assert.equal(inside.fx, 460);
+  assert.equal(inside.fy, -140);
+  assert.equal(inside.intensity, 1);
+});
+
+test('timed lava geyser cycles safely through dormant, telegraph, and erupting phases', () => {
+  const dormant = computeGeyserState(0.5, 0, 3.0);
+  assert.equal(dormant.phaseName, 'dormant');
+  assert.equal(dormant.active, false);
+
+  const telegraph = computeGeyserState(1.5, 0, 3.0);
+  assert.equal(telegraph.phaseName, 'telegraph');
+  assert.equal(telegraph.active, false);
+
+  const erupting = computeGeyserState(2.2, 0, 3.0);
+  assert.equal(erupting.phaseName, 'erupting');
+  assert.equal(erupting.active, true);
+  assert.ok(erupting.extendProgress > 0.7);
+});
+
+test('falling icicle and ceiling spike find solid floor beneath instead of passing through', () => {
+  const floorY = findFloorYBelow(
+    [
+      {
+        id: 'fl',
+        x: 200,
+        y: 420,
+        w: 300,
+        h: 120,
+        kind: 'solid',
+        origX: 200,
+        origY: 420,
+        triggered: false,
+        triggerTimer: 0,
+        vy: 0,
+        vx: 0,
+        fallen: false,
+        phase: 0,
+      },
+    ],
+    270,
+    36,
+    220,
+    600
+  );
+  assert.equal(floorY, 420);
+});
+
+test('landing from above stomps patrol critters while side collision hurts player', () => {
+  const stomp = resolveCritterInteraction({
+    px: 104,
+    py: 374,
+    playerW: 24,
+    playerH: 34,
+    prevPy: 362,
+    vy: 240,
+    gravityDir: 1,
+    cx: 100,
+    cy: 398,
+    cw: 26,
+    ch: 22,
+  });
+  assert.equal(stomp, 'stomp');
+
+  const hurt = resolveCritterInteraction({
+    px: 84,
+    py: 386,
+    playerW: 24,
+    playerH: 34,
+    prevPy: 386,
+    vy: 0,
+    gravityDir: 1,
+    cx: 100,
+    cy: 398,
+    cw: 26,
+    ch: 22,
+  });
+  assert.equal(hurt, 'hurt');
 });

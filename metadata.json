@@ -1,6 +1,6 @@
 {
   "name": "Devil's Leap ",
-  "description": "A 500-stage 2.5D troll platformer with procedural trap chunks, 5 dynamic biomes, expressive physics, Web Audio synthesis, and H5 ad hooks.",
+  "description": "A 6-chapter 2.5D troll platformer with star-gated worlds, unique weather and hurdles per chapter, expressive physics, Web Audio synthesis, and responsive desktop and mobile play.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

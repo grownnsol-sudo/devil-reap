@@ -1,37 +1,46 @@
-import { getBiomeForStage } from './biomes';
+import {
+  getChapterConfig,
+  getChapterNumberForStage,
+  getStageInChapter,
+  TOTAL_STAGES,
+} from './biomes';
 import { createRng, Rng } from './prng';
 import {
+  BonusRoomData,
+  BonusTheme,
+  Coin,
   GoalDoor,
   GravityZone,
   Hazard,
+  PatrolCritter,
   Platform,
-  PlatformKind,
   StageData,
+  WarpPipe,
+  WindZone,
 } from './types';
 
 export const VIEW_WIDTH = 960;
 export const VIRTUAL_HEIGHT = 540;
+export const GROUND_Y = 420;
 export const PLAYER_W = 24;
 export const PLAYER_H = 34;
+export const DOOR_W = 42;
+export const DOOR_H = 56;
 
 export const PHYSICS = {
-  gravity: 1650,
-  moveSpeed: 275,
-  jumpVel: -620,
-  bounceVel: -830,
-  coyoteMs: 85,
-  jumpBufferMs: 115,
-  groundAccel: 2600,
-  groundFriction: 2200,
-  iceAccel: 620,
-  iceFriction: 190,
-  airAccel: 1750,
-  airDrag: 480,
+  gravity: 1360,
+  moveSpeed: 225,
+  groundAccel: 1550,
+  groundFriction: 1650,
+  airAccel: 1250,
+  airDrag: 380,
+  iceAccel: 720,
+  iceFriction: 155,
+  jumpVel: -540,
+  bounceVel: -760,
+  coyoteMs: 95,
+  jumpBufferMs: 125,
 } as const;
-
-export const GROUND_Y = 420;
-const DOOR_W = 42;
-const DOOR_H = 58;
 
 function makePlatform(
   id: string,
@@ -39,7 +48,7 @@ function makePlatform(
   y: number,
   w: number,
   h: number,
-  kind: PlatformKind = 'solid',
+  kind: Platform['kind'] = 'solid',
   extra: Partial<Platform> = {}
 ): Platform {
   return {
@@ -70,7 +79,6 @@ function makeHazard(
   kind: Hazard['kind'],
   extra: Partial<Hazard> = {}
 ): Hazard {
-  const startsActive = kind === 'spike' || kind === 'sawblade' || kind === 'pit_lava';
   return {
     id,
     x,
@@ -78,12 +86,13 @@ function makeHazard(
     w,
     h,
     kind,
+    dir: 'up',
     origX: x,
     origY: y,
     triggered: false,
     triggerTimer: 0,
-    active: startsActive,
-    extendProgress: startsActive ? 1 : 0,
+    active: kind === 'spike' || kind === 'sawblade' || kind === 'pit_lava',
+    extendProgress: kind === 'spike' || kind === 'sawblade' || kind === 'pit_lava' ? 1 : 0,
     angle: 0,
     phase: 0,
     ...extra,
@@ -106,735 +115,888 @@ function makeDoor(x: number, y: number, extra: Partial<GoalDoor> = {}): GoalDoor
   };
 }
 
-const PRANK_TITLES = [
-  'Trust Issues',
-  'Mind the Gap',
-  'Floor Is Optional',
-  'Surprise Delivery',
-  'Watch Your Head',
-  'Gravity Tax',
-  'Slippery Business',
-  'Spring Cleaning',
-  'Runaway Exit',
-  'Bait & Switch',
-  'Steel Trap',
-  'False Security',
-  'Upward Mobility',
-  'Panic Button',
-  'No Refunds',
-] as const;
-
-function buildTutorialStage(stageNumber: number): StageData {
-  const biome = getBiomeForStage(stageNumber);
-  const platforms: Platform[] = [];
-  const hazards: Hazard[] = [];
-  const gravityZones: GravityZone[] = [];
-  const fakeGoals: GoalDoor[] = [];
-  let goal: GoalDoor;
-  let title = '';
-  let subtitle = '';
-  let worldWidth = 1600;
-
-  switch (stageNumber) {
-    case 1: {
-      title = 'First Step';
-      subtitle = 'Watch your footing—solid ground can drop right out from under you.';
-      worldWidth = 1640;
-      platforms.push(
-        makePlatform('s1_p1', 0, GROUND_Y, 300, 120, 'solid'),
-        makePlatform('s1_trap', 300, GROUND_Y, 105, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.14,
-        }),
-        makePlatform('s1_p2', 405, GROUND_Y, 360, 120, 'solid'),
-        makePlatform('s1_hurdle', 575, GROUND_Y - 46, 68, 46, 'solid'),
-        makePlatform('s1_step', 855, 365, 130, 28, 'solid'),
-        makePlatform('s1_mv', 1065, 355, 110, 28, 'moving', {
-          moveAxis: 'x',
-          moveRange: 42,
-          moveSpeed: 1.8,
-          phase: 0.4,
-        }),
-        makePlatform('s1_p3', 1265, GROUND_Y, 140, 120, 'solid'),
-        makePlatform('s1_hurdle2', 1335, GROUND_Y - 44, 52, 44, 'solid'),
-        makePlatform('s1_trap2', 1405, GROUND_Y, 85, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.12,
-        }),
-        makePlatform('s1_p4', 1490, GROUND_Y, 150, 120, 'solid')
-      );
-      hazards.push(
-        makeHazard('s1_sp', 515, GROUND_Y - 22, 38, 22, 'spike', { dir: 'up' }),
-        makeHazard('s1_sp2', 705, GROUND_Y - 22, 38, 22, 'spike', { dir: 'up' }),
-        makeHazard('s1_pop', 1505, GROUND_Y - 24, 36, 24, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 75,
-        })
-      );
-      goal = makeDoor(1560, GROUND_Y - DOOR_H);
-      break;
-    }
-    case 2: {
-      title = 'Ceiling Check';
-      subtitle = 'Hurdle the beam, bait the ceiling, watch the collapsing floor.';
-      worldWidth = 1680;
-      platforms.push(
-        makePlatform('s2_p1', 0, GROUND_Y, 440, 120, 'solid'),
-        makePlatform('s2_floor_trap', 440, GROUND_Y, 95, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.13,
-        }),
-        makePlatform('s2_p1b', 535, GROUND_Y, 205, 120, 'solid'),
-        makePlatform('s2_step', 210, GROUND_Y - 46, 64, 46, 'solid'),
-        makePlatform('s2_roof', 345, 130, 190, 32, 'solid'),
-        makePlatform('s2_bridge', 830, 365, 175, 28, 'solid'),
-        makePlatform('s2_trap', 1005, 365, 95, 28, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.12,
-        }),
-        makePlatform('s2_roof2', 1140, 120, 170, 30, 'solid'),
-        makePlatform('s2_p2', 1125, GROUND_Y, 555, 120, 'solid')
-      );
-      hazards.push(
-        makeHazard('s2_ceil', 360, 162, 160, 30, 'ceiling_spike', {
-          dir: 'down',
-          triggerDist: 95,
-        }),
-        makeHazard('s2_pop', 610, GROUND_Y - 26, 48, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 80,
-        }),
-        makeHazard('s2_ceil2', 1165, 150, 120, 28, 'ceiling_spike', {
-          dir: 'down',
-          triggerDist: 90,
-        }),
-        makeHazard('s2_sp', 1390, GROUND_Y - 22, 42, 22, 'spike', { dir: 'up' })
-      );
-      goal = makeDoor(1570, GROUND_Y - DOOR_H);
-      break;
-    }
-    case 3: {
-      title = 'Cold Feet';
-      subtitle = 'The exit door has stage fright—chase it over weak ground.';
-      worldWidth = 1660;
-      platforms.push(
-        makePlatform('s3_p1', 0, GROUND_Y, 340, 120, 'solid'),
-        makePlatform('s3_p2', 435, GROUND_Y, 295, 120, 'solid'),
-        makePlatform('s3_trap', 730, GROUND_Y, 85, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.12,
-        }),
-        makePlatform('s3_p2b', 815, GROUND_Y, 70, 120, 'solid'),
-        makePlatform('s3_hurdle', 565, GROUND_Y - 48, 65, 48, 'solid'),
-        makePlatform('s3_mid', 970, 365, 150, 28, 'solid'),
-        makePlatform('s3_p3', 1190, GROUND_Y, 470, 120, 'solid'),
-        makePlatform('s3_hurdle2', 1330, GROUND_Y - 44, 60, 44, 'solid')
-      );
-      hazards.push(
-        makeHazard('s3_sp1', 240, GROUND_Y - 22, 38, 22, 'spike', { dir: 'up' }),
-        makeHazard('s3_sp2', 665, GROUND_Y - 22, 42, 22, 'spike', { dir: 'up' }),
-        makeHazard('s3_pop', 1245, GROUND_Y - 24, 42, 24, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 80,
-        })
-      );
-      goal = makeDoor(1545, GROUND_Y - DOOR_H, {
-        isRunaway: true,
-        runawayTriggerDist: 120,
-        runawayTargetX: 1205,
-        runawayTargetY: GROUND_Y - DOOR_H,
-      });
-      break;
-    }
-    case 4: {
-      title = 'Illusion Bridge';
-      subtitle = 'Not every girder holds weight across the skyline.';
-      worldWidth = 1720;
-      platforms.push(
-        makePlatform('s4_p1', 0, GROUND_Y, 270, 120, 'solid'),
-        makePlatform('s4_fake', 270, 355, 150, 26, 'fake_floor'),
-        makePlatform('s4_low', 310, 455, 130, 85, 'bounce', { bounceForce: -790 }),
-        makePlatform('s4_mid', 480, 355, 180, 26, 'solid'),
-        makePlatform('s4_p2', 745, GROUND_Y, 265, 120, 'solid'),
-        makePlatform('s4_fake2', 1010, 360, 135, 26, 'fake_floor'),
-        makePlatform('s4_low2', 1045, 455, 120, 85, 'bounce', { bounceForce: -790 }),
-        makePlatform('s4_mid2', 1210, 345, 165, 28, 'solid'),
-        makePlatform('s4_trap', 1455, GROUND_Y, 70, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.13,
-        }),
-        makePlatform('s4_end', 1525, GROUND_Y, 195, 120, 'solid')
-      );
-      hazards.push(
-        makeHazard('s4_saw', 545, 333, 38, 38, 'sawblade', {
-          moveAxis: 'x',
-          moveRange: 45,
-          moveSpeed: 2.0,
-        }),
-        makeHazard('s4_sp', 865, GROUND_Y - 22, 42, 22, 'spike', { dir: 'up' }),
-        makeHazard('s4_saw2', 1275, 323, 38, 38, 'sawblade', {
-          moveAxis: 'y',
-          moveRange: 42,
-          moveSpeed: 2.1,
-        })
-      );
-      goal = makeDoor(1605, GROUND_Y - DOOR_H);
-      break;
-    }
-    case 5: {
-      title = 'Pop Quiz';
-      subtitle = 'Hidden floor spikes, crumbling ledges, and a collapsing exit floor.';
-      worldWidth = 1740;
-      platforms.push(
-        makePlatform('s5_p1', 0, GROUND_Y, 275, 120, 'solid'),
-        makePlatform('s5_p2', 365, GROUND_Y, 310, 120, 'solid'),
-        makePlatform('s5_step', 675, GROUND_Y - 46, 70, 46, 'solid'),
-        makePlatform('s5_c1', 835, 365, 85, 28, 'crumble', { fallDelay: 0.34 }),
-        makePlatform('s5_c2', 1010, 335, 85, 28, 'crumble', { fallDelay: 0.34 }),
-        makePlatform('s5_p3', 1185, GROUND_Y, 355, 120, 'solid'),
-        makePlatform('s5_hurdle', 1360, GROUND_Y - 48, 65, 48, 'solid'),
-        makePlatform('s5_trap', 1540, GROUND_Y, 75, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.11,
-        }),
-        makePlatform('s5_p4', 1615, GROUND_Y, 125, 120, 'solid')
-      );
-      hazards.push(
-        makeHazard('s5_pop1', 410, GROUND_Y - 26, 48, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 85,
-        }),
-        makeHazard('s5_pop2', 515, GROUND_Y - 26, 48, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 85,
-        }),
-        makeHazard('s5_pop3', 1255, GROUND_Y - 26, 44, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 80,
-        }),
-        makeHazard('s5_pop4', 1475, GROUND_Y - 26, 46, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 85,
-        })
-      );
-      goal = makeDoor(1640, GROUND_Y - DOOR_H);
-      break;
-    }
-    case 6: {
-      title = 'Upside Down Day';
-      subtitle = 'Gravity is just a suggestion across both shafts.';
-      worldWidth = 1780;
-      platforms.push(
-        makePlatform('s6_start', 0, GROUND_Y, 260, 120, 'solid'),
-        makePlatform('s6_ceil', 260, 110, 410, 34, 'solid'),
-        makePlatform('s6_ceil_trap', 430, 110, 90, 34, 'trapdoor', {
-          triggerDist: 75,
-          fallDelay: 0.1,
-        }),
-        makePlatform('s6_mid', 690, GROUND_Y, 290, 120, 'solid'),
-        makePlatform('s6_ceil2', 980, 120, 380, 34, 'solid'),
-        makePlatform('s6_end', 1380, GROUND_Y, 400, 120, 'solid')
-      );
-      hazards.push(
-        makeHazard('s6_csp', 330, 144, 46, 24, 'spike', { dir: 'down' }),
-        makeHazard('s6_pop', 765, GROUND_Y - 26, 44, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 75,
-        }),
-        makeHazard('s6_csp2', 1150, 154, 46, 26, 'pop_spike', {
-          dir: 'down',
-          triggerDist: 85,
-        }),
-        makeHazard('s6_saw', 1515, GROUND_Y - 20, 40, 40, 'sawblade', {
-          moveAxis: 'y',
-          moveRange: 44,
-          moveSpeed: 2.1,
-        })
-      );
-      gravityZones.push(
-        {
-          id: 's6_gz',
-          x: 250,
-          y: 90,
-          w: 420,
-          h: 360,
-          gravityScale: -1,
-        },
-        {
-          id: 's6_gz2',
-          x: 970,
-          y: 90,
-          w: 390,
-          h: 360,
-          gravityScale: -1,
-        }
-      );
-      goal = makeDoor(1670, GROUND_Y - DOOR_H);
-      break;
-    }
-    case 7: {
-      title = 'Black Ice';
-      subtitle = 'Mind your momentum near spinning steel.';
-      worldWidth = 1760;
-      platforms.push(
-        makePlatform('s7_p1', 0, GROUND_Y, 220, 120, 'solid'),
-        makePlatform('s7_ice', 220, GROUND_Y, 470, 120, 'ice'),
-        makePlatform('s7_mid', 775, 375, 165, 165, 'solid'),
-        makePlatform('s7_ice2', 1025, 375, 390, 165, 'ice'),
-        makePlatform('s7_trap', 1495, GROUND_Y, 80, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.12,
-        }),
-        makePlatform('s7_end', 1575, GROUND_Y, 185, 120, 'solid')
-      );
-      hazards.push(
-        makeHazard('s7_sp', 285, GROUND_Y - 22, 40, 22, 'spike', { dir: 'up' }),
-        makeHazard('s7_saw', 485, GROUND_Y - 22, 44, 44, 'sawblade', {
-          moveAxis: 'x',
-          moveRange: 105,
-          moveSpeed: 2.35,
-        }),
-        makeHazard('s7_sp2', 1120, 353, 40, 22, 'spike', { dir: 'up' }),
-        makeHazard('s7_saw2', 1280, 353, 42, 42, 'sawblade', {
-          moveAxis: 'y',
-          moveRange: 45,
-          moveSpeed: 2.3,
-        })
-      );
-      goal = makeDoor(1655, GROUND_Y - DOOR_H);
-      break;
-    }
-    case 8: {
-      title = 'Spring Loaded';
-      subtitle = 'Look before you launch across high rooftops.';
-      worldWidth = 1800;
-      platforms.push(
-        makePlatform('s8_p1', 0, GROUND_Y, 250, 120, 'solid'),
-        makePlatform('s8_bounce', 250, GROUND_Y, 100, 120, 'bounce', {
-          bounceForce: -830,
-        }),
-        makePlatform('s8_roof', 235, 100, 150, 28, 'solid'),
-        makePlatform('s8_high', 430, 270, 250, 30, 'solid'),
-        makePlatform('s8_mid', 770, 370, 180, 170, 'solid'),
-        makePlatform('s8_bounce2', 950, 380, 95, 160, 'bounce', {
-          bounceForce: -820,
-        }),
-        makePlatform('s8_high2', 1125, 250, 255, 30, 'solid'),
-        makePlatform('s8_trap', 1470, GROUND_Y, 75, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.12,
-        }),
-        makePlatform('s8_end', 1545, GROUND_Y, 255, 120, 'solid')
-      );
-      hazards.push(
-        makeHazard('s8_ceil', 255, 128, 100, 28, 'ceiling_spike', {
-          dir: 'down',
-          triggerDist: 160,
-        }),
-        makeHazard('s8_sp', 535, 244, 46, 26, 'spike', { dir: 'up' }),
-        makeHazard('s8_saw', 1230, 228, 38, 38, 'sawblade', {
-          moveAxis: 'x',
-          moveRange: 55,
-          moveSpeed: 2.2,
-        }),
-        makeHazard('s8_pop', 1580, GROUND_Y - 26, 44, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 75,
-        })
-      );
-      goal = makeDoor(1685, GROUND_Y - DOOR_H);
-      break;
-    }
-    case 9: {
-      title = 'The Fakeout';
-      subtitle = 'Ignore the decoys and climb to the real exit.';
-      worldWidth = 1840;
-      platforms.push(
-        makePlatform('s9_p1', 0, GROUND_Y, 360, 120, 'solid'),
-        makePlatform('s9_mid', 445, 355, 180, 28, 'solid'),
-        makePlatform('s9_trap', 515, 355, 65, 28, 'trapdoor', {
-          triggerDist: 70,
-          fallDelay: 0.08,
-        }),
-        makePlatform('s9_high', 690, 295, 290, 245, 'solid'),
-        makePlatform('s9_mv', 1065, 315, 110, 28, 'moving', {
-          moveAxis: 'x',
-          moveRange: 48,
-          moveSpeed: 2.0,
-        }),
-        makePlatform('s9_p3', 1270, 345, 230, 195, 'solid'),
-        makePlatform('s9_end', 1575, 285, 265, 255, 'solid')
-      );
-      hazards.push(
-        makeHazard('s9_saw', 795, 275, 38, 38, 'sawblade', {
-          moveAxis: 'x',
-          moveRange: 48,
-          moveSpeed: 2.1,
-        }),
-        makeHazard('s9_pop', 1350, 321, 44, 24, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 80,
-        })
-      );
-      fakeGoals.push(
-        makeDoor(270, GROUND_Y - DOOR_H, {
-          isFake: true,
-          isRunaway: true,
-          runawayTriggerDist: 85,
-          runawayTargetX: 30,
-          runawayTargetY: GROUND_Y - DOOR_H,
-        }),
-        makeDoor(1415, 345 - DOOR_H, {
-          isFake: true,
-          isRunaway: true,
-          runawayTriggerDist: 80,
-          runawayTargetX: 1280,
-          runawayTargetY: 345 - DOOR_H,
-        })
-      );
-      goal = makeDoor(1730, 285 - DOOR_H);
-      break;
-    }
-    case 10:
-    default: {
-      title = "Devil's Diploma";
-      subtitle = 'Everything you learned across one massive skyline run.';
-      worldWidth = 2080;
-      platforms.push(
-        makePlatform('s10_p1', 0, GROUND_Y, 210, 120, 'solid'),
-        makePlatform('s10_t1', 210, GROUND_Y, 90, 120, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: 0.11,
-        }),
-        makePlatform('s10_p2', 370, GROUND_Y, 240, 120, 'solid'),
-        makePlatform('s10_c1', 690, 370, 75, 28, 'crumble', { fallDelay: 0.34 }),
-        makePlatform('s10_b', 835, GROUND_Y + 10, 95, 110, 'bounce', {
-          bounceForce: -820,
-        }),
-        makePlatform('s10_hi', 990, 300, 280, 240, 'solid'),
-        makePlatform('s10_ice', 1345, 330, 240, 210, 'ice'),
-        makePlatform('s10_mv', 1660, 320, 100, 28, 'moving', {
-          moveAxis: 'y',
-          moveRange: 38,
-          moveSpeed: 2.2,
-        }),
-        makePlatform('s10_end', 1835, 300, 245, 240, 'solid')
-      );
-      hazards.push(
-        makeHazard('s10_pop', 460, GROUND_Y - 26, 52, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 85,
-        }),
-        makeHazard('s10_saw', 1090, 280, 40, 40, 'sawblade', {
-          moveAxis: 'x',
-          moveRange: 60,
-          moveSpeed: 2.45,
-        }),
-        makeHazard('s10_sp_ice', 1455, 308, 40, 22, 'spike', { dir: 'up' })
-      );
-      goal = makeDoor(1980, 300 - DOOR_H, {
-        isRunaway: true,
-        runawayTriggerDist: 105,
-        runawayTargetX: 1850,
-        runawayTargetY: 300 - DOOR_H,
-      });
-      break;
-    }
-  }
-
+function makeCoin(id: string, x: number, y: number, phase = 0): Coin {
   return {
-    stageNumber,
-    title,
-    subtitle,
-    biome,
-    worldWidth,
-    worldHeight: VIRTUAL_HEIGHT,
-    spawn: { x: 64, y: GROUND_Y - PLAYER_H },
-    platforms,
-    hazards,
-    gravityZones,
-    goal,
-    fakeGoals,
-    hasTrapPrank: true,
+    id,
+    x,
+    y,
+    origY: y,
+    collected: false,
+    phase,
   };
 }
 
-type ChunkType =
-  | 'trapdoor_gap'
-  | 'ceiling_slam'
-  | 'pop_spikes'
-  | 'sawblade_corridor'
-  | 'fake_floor_pit'
-  | 'spring_gauntlet'
-  | 'ice_slide_saw'
-  | 'gravity_flip_tunnel'
-  | 'moving_beam_trap'
-  | 'crumble_steps'
-  | 'stair_spike_hurdles'
-  | 'twin_saw_bounce'
-  | 'bridge_betrayal'
-  | 'double_decker'
-  | 'elevator_shaft'
-  | 'ice_spring_combo'
-  | 'collapsing_runway';
+function makeCritter(
+  id: string,
+  x: number,
+  floorY: number,
+  minX: number,
+  maxX: number,
+  speed = 62
+): PatrolCritter {
+  const w = 26;
+  const h = 22;
+  return {
+    id,
+    x,
+    y: floorY - h,
+    w,
+    h,
+    minX,
+    maxX: Math.max(minX + w + 8, maxX),
+    vx: speed,
+    squashed: false,
+    squashTimer: 0,
+  };
+}
 
-const ALL_CHUNKS: readonly ChunkType[] = [
-  'trapdoor_gap',
-  'ceiling_slam',
-  'pop_spikes',
-  'sawblade_corridor',
-  'fake_floor_pit',
-  'spring_gauntlet',
-  'ice_slide_saw',
-  'gravity_flip_tunnel',
-  'moving_beam_trap',
-  'crumble_steps',
-  'stair_spike_hurdles',
-  'twin_saw_bounce',
-  'bridge_betrayal',
-  'double_decker',
-  'elevator_shaft',
-  'ice_spring_combo',
-  'collapsing_runway',
-];
+function makePipe(
+  id: string,
+  x: number,
+  floorY: number,
+  h: number,
+  kind: WarpPipe['kind'],
+  extra: Partial<WarpPipe> = {}
+): WarpPipe {
+  const w = kind === 'decor' ? 50 : 56;
+  return {
+    id,
+    x,
+    y: floorY - h,
+    w,
+    h,
+    kind,
+    colorScheme: kind === 'exit' ? 'gold' : kind === 'entry' ? 'emerald' : 'emerald',
+    ...extra,
+  };
+}
 
-function appendChunk(
-  type: ChunkType,
+function addCoinArc(
+  coins: Coin[],
+  prefix: string,
+  startX: number,
+  endX: number,
+  baseY: number,
+  arcHeight = 54,
+  count = 3
+): void {
+  for (let i = 0; i < count; i++) {
+    const t = count === 1 ? 0.5 : i / (count - 1);
+    const cx = startX + (endX - startX) * t;
+    const parabolic = 4 * t * (1 - t);
+    const cy = baseY - parabolic * arcHeight - 28;
+    coins.push(makeCoin(`${prefix}_coin_${i}`, cx, cy, i * 0.7));
+  }
+}
+
+type ChapterChunkKind =
+  // Ch 1: Rainy Metropolis
+  | 'city_trapdoor_floor'
+  | 'city_skybeam_step'
+  | 'city_manhole_ambush'
+  | 'city_moving_crane'
+  | 'city_collapsing_street'
+  // Ch 2: Sunlit Alpine Peaks
+  | 'alpine_tailwind_valley'
+  | 'alpine_headwind_saw'
+  | 'alpine_leaf_spring_cliff'
+  | 'alpine_timber_bridge'
+  | 'alpine_updraft_ridge'
+  // Ch 3: Sunbaked Dunes
+  | 'desert_quicksand_crossing'
+  | 'desert_mirage_pit'
+  | 'desert_sandstone_steps'
+  | 'desert_pyramid_climb'
+  | 'desert_twin_quicksand'
+  // Ch 4: Frozen Glacier
+  | 'glacier_aurora_ledge'
+  | 'glacier_ice_rink_saw'
+  | 'glacier_ice_spring_vault'
+  | 'glacier_shatter_steps'
+  | 'glacier_twin_ice_slide'
+  // Ch 5: Molten Caldera
+  | 'volcano_geyser_bridge'
+  | 'volcano_basalt_crumble'
+  | 'volcano_twin_geysers'
+  | 'volcano_magma_saws'
+  | 'volcano_lava_hurdles'
+  // Ch 6: Orbital Station
+  | 'orbital_gravity_flip'
+  | 'orbital_elevator_shaft'
+  | 'orbital_dual_deck'
+  | 'orbital_zero_g_hurdles'
+  | 'orbital_moving_deck';
+
+const CHAPTER_CHUNKS: Record<number, readonly ChapterChunkKind[]> = {
+  1: [
+    'city_trapdoor_floor',
+    'city_skybeam_step',
+    'city_manhole_ambush',
+    'city_moving_crane',
+    'city_collapsing_street',
+  ],
+  2: [
+    'alpine_tailwind_valley',
+    'alpine_headwind_saw',
+    'alpine_leaf_spring_cliff',
+    'alpine_timber_bridge',
+    'alpine_updraft_ridge',
+  ],
+  3: [
+    'desert_quicksand_crossing',
+    'desert_mirage_pit',
+    'desert_sandstone_steps',
+    'desert_pyramid_climb',
+    'desert_twin_quicksand',
+  ],
+  4: [
+    'glacier_aurora_ledge',
+    'glacier_ice_rink_saw',
+    'glacier_ice_spring_vault',
+    'glacier_shatter_steps',
+    'glacier_twin_ice_slide',
+  ],
+  5: [
+    'volcano_geyser_bridge',
+    'volcano_basalt_crumble',
+    'volcano_twin_geysers',
+    'volcano_magma_saws',
+    'volcano_lava_hurdles',
+  ],
+  6: [
+    'orbital_gravity_flip',
+    'orbital_elevator_shaft',
+    'orbital_dual_deck',
+    'orbital_zero_g_hurdles',
+    'orbital_moving_deck',
+  ],
+};
+
+const CHAPTER_STAGE_TITLES: Record<number, readonly string[]> = {
+  1: [
+    'First Drop',
+    'Skybeam Crossing',
+    'Slippery Asphalt',
+    'Crane Shift',
+    'Broken Crosswalk',
+    'Storm Drain',
+    'Skyscraper Ledge',
+    'Runaway Metro',
+    'Thunder Overpass',
+    'City Blackout',
+  ],
+  2: [
+    'Morning Gust',
+    'Ridge Crosswind',
+    'Spring Pine',
+    'Timber Span',
+    'Updraft Canyon',
+    'Breeze & Blades',
+    'Summit Leap',
+    'Gale Force',
+    'Cloudline Pass',
+    'Peak Crown',
+  ],
+  3: [
+    'Sinking Sand',
+    'Heat Mirage',
+    'Sandstone Steps',
+    'Pyramid Climb',
+    'Twin Oasis',
+    'Dune Runner',
+    'Cactus Spine',
+    'Pharaoh Trap',
+    'Blazing Noon',
+    'Sphinx Gate',
+  ],
+  4: [
+    'Aurora Ledge',
+    'Glacier Rink',
+    'Frost Vault',
+    'Brittle Floe',
+    'Snowdrift Slide',
+    'Frost Bridge',
+    'Crystal Gorge',
+    'Subzero Sprint',
+    'Permafrost',
+    'Glacial Spire',
+  ],
+  5: [
+    'First Eruption',
+    'Basalt Crust',
+    'Twin Vents',
+    'Magma Wheel',
+    'Caldera Run',
+    'Ash Bridge',
+    'Inferno Timing',
+    'Obsidian Steps',
+    'Eruption Gauntlet',
+    'Core Escape',
+  ],
+  6: [
+    'Zero-G Flip',
+    'Orbital Lift',
+    'Solar Deck',
+    'Gravity Hurdles',
+    'Docking Beam',
+    'Hull Breach',
+    'Plasma Orbit',
+    'Twin Decks',
+    'Airlock Prank',
+    'Final Ascent',
+  ],
+};
+
+function appendChapterChunk(
+  type: ChapterChunkKind,
   idx: number,
   cursorX: number,
   cursorY: number,
-  difficulty: number, // 0..1
+  difficulty: number, // 0..1 within chapter
+  chapterNum: number,
   rng: Rng,
   platforms: Platform[],
   hazards: Hazard[],
-  gravityZones: GravityZone[]
+  coins: Coin[],
+  critters: PatrolCritter[],
+  gravityZones: GravityZone[],
+  windZones: WindZone[]
 ): { nextX: number; nextY: number } {
   const prefix = `c${idx}_${type}`;
-  const speedScale = 1 + difficulty * 0.85;
-  const gap = Math.round(78 + difficulty * 48); // max 126px (safely reachable)
+  const speedScale = 0.74 + difficulty * 0.76 + (chapterNum - 1) * 0.06;
+  const gap = Math.round(58 + difficulty * 48);
 
   switch (type) {
-    case 'trapdoor_gap': {
-      const w1 = 115;
-      const wTrap = 95;
-      const w2 = 135;
+    // =========================================================================
+    // CHAPTER 1: STORM CITY (Buildings, Rain, Trapdoors, Girder Slams)
+    // =========================================================================
+    case 'city_trapdoor_floor': {
+      const w1 = 120;
+      const wTrap = Math.round(82 + difficulty * 18);
+      const w2 = 140;
       const nextY = rng.chance(0.55)
         ? cursorY
-        : Math.max(250, Math.min(430, cursorY + rng.int(-35, 30)));
+        : Math.max(275, Math.min(430, cursorY + rng.int(-26, 22)));
       platforms.push(
         makePlatform(`${prefix}_a`, cursorX, cursorY, w1, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(
-          `${prefix}_t`,
-          cursorX + w1,
-          cursorY,
-          wTrap,
-          VIRTUAL_HEIGHT - cursorY,
-          'trapdoor',
-          {
-            triggerOnStep: true,
-            fallDelay: Math.max(0.08, 0.15 - difficulty * 0.06),
-          }
-        ),
-        makePlatform(
-          `${prefix}_b`,
-          cursorX + w1 + wTrap,
-          nextY,
-          w2,
-          VIRTUAL_HEIGHT - nextY,
-          'solid'
-        )
+        makePlatform(`${prefix}_t`, cursorX + w1, cursorY, wTrap, VIRTUAL_HEIGHT - cursorY, 'trapdoor', {
+          triggerOnStep: true,
+          fallDelay: Math.max(0.1, 0.28 - difficulty * 0.16),
+        }),
+        makePlatform(`${prefix}_b`, cursorX + w1 + wTrap, nextY, w2, VIRTUAL_HEIGHT - nextY, 'solid')
       );
-      if (difficulty > 0.12) {
+      // Mario-style ? Mystery block above safe opening pad + guiding coins over trapdoor
+      if (idx === 0) {
+        platforms.push(
+          makePlatform(`${prefix}_q`, cursorX + 42, cursorY - 102, 34, 34, 'mystery')
+        );
+      }
+      addCoinArc(coins, `${prefix}_arc`, cursorX + w1 - 8, cursorX + w1 + wTrap + 8, Math.min(cursorY, nextY), 58, 3);
+      if (difficulty > 0.22) {
         hazards.push(
-          makeHazard(`${prefix}_sp`, cursorX + w1 + wTrap + 52, nextY - 24, 38, 24, 'pop_spike', {
+          makeHazard(`${prefix}_sp`, cursorX + w1 + wTrap + 54, nextY - 24, 38, 24, 'pop_spike', {
             dir: 'up',
-            triggerDist: 75 + difficulty * 20,
+            triggerDist: 72 + difficulty * 22,
           })
+        );
+      } else if (difficulty <= 0.22) {
+        critters.push(
+          makeCritter(
+            `${prefix}_bot`,
+            cursorX + w1 + wTrap + 42,
+            nextY,
+            cursorX + w1 + wTrap + 12,
+            cursorX + w1 + wTrap + w2 - 14,
+            48
+          )
         );
       }
       return { nextX: cursorX + w1 + wTrap + w2, nextY };
     }
 
-    case 'ceiling_slam': {
-      const width = 275;
-      const roofY = Math.max(85, cursorY - 235);
+    case 'city_skybeam_step': {
+      const width = 285;
+      const beamY = Math.max(190, cursorY - 72);
       platforms.push(
         makePlatform(`${prefix}_floor`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_roof`, cursorX + 55, roofY, 155, 28, 'solid')
+        makePlatform(`${prefix}_beam`, cursorX + 75, beamY, 130, 24, 'solid')
       );
+      addCoinArc(coins, `${prefix}_coins`, cursorX + 86, cursorX + 194, beamY, 26, 3);
+      if (difficulty > 0.35) {
+        hazards.push(
+          makeHazard(`${prefix}_sp`, cursorX + 122, cursorY - 22, 36, 22, 'spike', { dir: 'up' })
+        );
+      } else {
+        critters.push(
+          makeCritter(`${prefix}_bot`, cursorX + 125, cursorY, cursorX + 65, cursorX + 225, 52)
+        );
+      }
+      return { nextX: cursorX + width, nextY: cursorY };
+    }
+
+    case 'city_manhole_ambush': {
+      const width = 290;
+      platforms.push(
+        makePlatform(`${prefix}_floor`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_q`, cursorX + 128, cursorY - 104, 34, 34, 'mystery')
+      );
+      addCoinArc(coins, `${prefix}_c1`, cursorX + 46, cursorX + 108, cursorY, 44, 2);
       hazards.push(
-        makeHazard(`${prefix}_ceil`, cursorX + 70, roofY + 28, 125, 28, 'ceiling_spike', {
-          dir: 'down',
-          triggerDist: 90 + difficulty * 30,
+        makeHazard(`${prefix}_p1`, cursorX + 55, cursorY - 26, 44, 26, 'pop_spike', {
+          dir: 'up',
+          triggerDist: 78 + difficulty * 22,
         })
       );
       if (difficulty > 0.25) {
-        platforms.push(
-          makePlatform(`${prefix}_h`, cursorX + 215, cursorY - 42, 46, 42, 'solid')
+        hazards.push(
+          makeHazard(`${prefix}_p2`, cursorX + 195, cursorY - 26, 44, 26, 'pop_spike', {
+            dir: 'up',
+            triggerDist: 78 + difficulty * 22,
+          })
+        );
+      } else {
+        critters.push(
+          makeCritter(`${prefix}_bot`, cursorX + 195, cursorY, cursorX + 145, cursorX + width - 16, 48)
         );
       }
       return { nextX: cursorX + width, nextY: cursorY };
     }
 
-    case 'pop_spikes': {
-      const width = 285;
+    case 'city_moving_crane': {
+      const s1 = 95;
+      const beamW = 95;
+      const s2 = 120;
+      const nextY = Math.max(270, Math.min(430, cursorY + rng.int(-30, 25)));
       platforms.push(
-        makePlatform(`${prefix}_floor`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'solid')
-      );
-      hazards.push(
-        makeHazard(`${prefix}_p1`, cursorX + 65, cursorY - 26, 46, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 80 + difficulty * 24,
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_mv`, cursorX + s1 + 65, cursorY - 12, beamW, 26, 'moving', {
+          moveAxis: 'x',
+          moveRange: 48,
+          moveSpeed: 1.25 * speedScale,
+          phase: rng.range(0, Math.PI),
         }),
-        makeHazard(`${prefix}_p2`, cursorX + 150, cursorY - 26, 46, 26, 'pop_spike', {
-          dir: 'up',
-          triggerDist: 80 + difficulty * 24,
-        })
+        makePlatform(`${prefix}_s2`, cursorX + s1 + 65 + beamW + 75, nextY, s2, VIRTUAL_HEIGHT - nextY, 'solid')
       );
-      if (difficulty > 0.45) {
-        hazards.push(
-          makeHazard(`${prefix}_p3`, cursorX + 225, cursorY - 24, 36, 24, 'spike', {
-            dir: 'up',
+      addCoinArc(coins, `${prefix}_arc`, cursorX + s1 + 12, cursorX + s1 + 65 + beamW + 12, cursorY - 12, 42, 3);
+      return { nextX: cursorX + s1 + 65 + beamW + 75 + s2, nextY };
+    }
+
+    case 'city_collapsing_street': {
+      const en = 90;
+      const slabW = 86;
+      const slabs = 3;
+      const ex = 115;
+      const fallDelay = Math.max(0.11, 0.2 - difficulty * 0.07);
+      platforms.push(makePlatform(`${prefix}_en`, cursorX, cursorY, en, VIRTUAL_HEIGHT - cursorY, 'solid'));
+      for (let i = 0; i < slabs; i++) {
+        platforms.push(
+          makePlatform(`${prefix}_t${i}`, cursorX + en + i * slabW, cursorY, slabW, VIRTUAL_HEIGHT - cursorY, 'trapdoor', {
+            triggerOnStep: true,
+            fallDelay,
           })
         );
       }
-      return { nextX: cursorX + width, nextY: cursorY };
+      addCoinArc(coins, `${prefix}_arc`, cursorX + en + 16, cursorX + en + slabs * slabW - 16, cursorY, 48, 3);
+      const exX = cursorX + en + slabs * slabW;
+      platforms.push(makePlatform(`${prefix}_ex`, exX, cursorY, ex, VIRTUAL_HEIGHT - cursorY, 'solid'));
+      if (difficulty > 0.3) {
+        hazards.push(makeHazard(`${prefix}_sp`, exX + 46, cursorY - 22, 36, 22, 'spike', { dir: 'up' }));
+      }
+      return { nextX: exX + ex, nextY: cursorY };
     }
 
-    case 'sawblade_corridor': {
-      const width = 310;
+    // =========================================================================
+    // CHAPTER 2: SUNLIT ALPS (Sunlight, Mountains, Wind Tunnels, Leaf Springs)
+    // =========================================================================
+    case 'alpine_tailwind_valley': {
+      const s1 = 120;
+      const windSpan = 175;
+      const s2 = 130;
+      const nextY = Math.max(265, Math.min(425, cursorY - rng.int(10, 45)));
       platforms.push(
-        makePlatform(`${prefix}_floor`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'solid')
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + windSpan, nextY, s2, VIRTUAL_HEIGHT - nextY, 'solid')
       );
-      hazards.push(
-        makeHazard(`${prefix}_saw`, cursorX + 110, cursorY - 20, 42, 42, 'sawblade', {
-          moveAxis: 'x',
-          moveRange: 72,
-          moveSpeed: 1.9 * speedScale,
-          phase: rng.range(0, Math.PI * 2),
-        })
-      );
-      if (difficulty > 0.35) {
+      windZones.push({
+        id: `${prefix}_wind`,
+        x: cursorX + s1 - 15,
+        y: Math.max(70, nextY - 190),
+        w: windSpan + 45,
+        h: 265,
+        forceX: 430 + difficulty * 120,
+        forceY: -120,
+        pulsing: false,
+      });
+      addCoinArc(coins, `${prefix}_arc`, cursorX + s1 + 14, cursorX + s1 + windSpan - 14, Math.min(cursorY, nextY), 64, 3);
+      if (difficulty > 0.25) {
         hazards.push(
-          makeHazard(`${prefix}_saw2`, cursorX + 235, cursorY - 22, 38, 38, 'sawblade', {
+          makeHazard(`${prefix}_saw`, cursorX + s1 + windSpan + 52, nextY - 22, 36, 36, 'sawblade', {
             moveAxis: 'y',
-            moveRange: 44,
-            moveSpeed: 2.1 * speedScale,
+            moveRange: 38,
+            moveSpeed: 1.2 * speedScale,
             phase: rng.range(0, Math.PI * 2),
           })
         );
       }
+      return { nextX: cursorX + s1 + windSpan + s2, nextY };
+    }
+
+    case 'alpine_headwind_saw': {
+      const width = 310;
+      platforms.push(
+        makePlatform(`${prefix}_fl`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_q`, cursorX + 195, cursorY - 104, 34, 34, 'mystery')
+      );
+      windZones.push({
+        id: `${prefix}_wind`,
+        x: cursorX + 35,
+        y: Math.max(85, cursorY - 210),
+        w: 220,
+        h: 220,
+        forceX: -(260 + difficulty * 130),
+        forceY: 0,
+        pulsing: true,
+      });
+      hazards.push(
+        makeHazard(`${prefix}_saw`, cursorX + 115, cursorY - 20, 38, 38, 'sawblade', {
+          moveAxis: 'x',
+          moveRange: 44,
+          moveSpeed: 1.15 * speedScale,
+          phase: rng.range(0, Math.PI * 2),
+        })
+      );
+      addCoinArc(coins, `${prefix}_arc`, cursorX + 86, cursorX + 178, cursorY - 22, 46, 3);
       return { nextX: cursorX + width, nextY: cursorY };
     }
 
-    case 'fake_floor_pit': {
-      const solid1 = 100;
-      const fakeW = 110;
-      const solid2 = 110;
-      const nextY = Math.max(255, Math.min(430, cursorY + rng.int(-40, 25)));
+    case 'alpine_leaf_spring_cliff': {
+      const s1 = 95;
+      const bW = 78;
+      const highY = Math.max(220, cursorY - 125);
+      const endW = 140;
       platforms.push(
-        makePlatform(`${prefix}_s1`, cursorX, cursorY, solid1, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_fake`, cursorX + solid1, cursorY, fakeW, 28, 'fake_floor'),
-        makePlatform(
-          `${prefix}_s2`,
-          cursorX + solid1 + fakeW,
-          nextY,
-          solid2,
-          VIRTUAL_HEIGHT - nextY,
-          'solid'
-        )
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_b`, cursorX + s1, cursorY + 4, bW, VIRTUAL_HEIGHT - cursorY, 'bounce', {
+          bounceForce: -820,
+        }),
+        makePlatform(`${prefix}_hi`, cursorX + s1 + bW + 70, highY, endW, VIRTUAL_HEIGHT - highY, 'solid')
       );
-      return { nextX: cursorX + solid1 + fakeW + solid2, nextY };
+      if (difficulty > 0.2) {
+        windZones.push({
+          id: `${prefix}_up`,
+          x: cursorX + s1 + bW - 10,
+          y: Math.max(70, highY - 120),
+          w: 95,
+          h: cursorY - highY + 140,
+          forceX: 160,
+          forceY: -180,
+          pulsing: false,
+        });
+      }
+      return { nextX: cursorX + s1 + bW + 70 + endW, nextY: highY };
     }
 
-    case 'spring_gauntlet': {
-      const wStart = 90;
-      const bounceW = 80;
-      const highY = Math.max(210, cursorY - 130);
-      const endW = 135;
+    case 'alpine_timber_bridge': {
+      const s1 = 85;
+      const plankW = Math.max(66, Math.round(82 - difficulty * 14));
+      const pGap = Math.min(96, gap);
+      const y1 = Math.max(265, Math.min(420, cursorY - 15));
+      const y2 = Math.max(265, Math.min(420, y1 - 15));
+      const endW = 115;
+      const delay = Math.max(0.24, 0.38 - difficulty * 0.12);
       platforms.push(
-        makePlatform(`${prefix}_s1`, cursorX, cursorY, wStart, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_p1`, cursorX + s1 + pGap, y1, plankW, 26, 'crumble', { fallDelay: delay }),
+        makePlatform(`${prefix}_p2`, cursorX + s1 + pGap + plankW + pGap, y2, plankW, 26, 'crumble', {
+          fallDelay: delay,
+        }),
         makePlatform(
-          `${prefix}_b`,
-          cursorX + wStart,
-          cursorY + 6,
-          bounceW,
-          VIRTUAL_HEIGHT - cursorY,
-          'bounce',
-          { bounceForce: -830 }
-        ),
-        makePlatform(
-          `${prefix}_hi`,
-          cursorX + wStart + bounceW + 65,
-          highY,
+          `${prefix}_s2`,
+          cursorX + s1 + (pGap + plankW) * 2 + pGap,
+          y2,
           endW,
-          VIRTUAL_HEIGHT - highY,
+          VIRTUAL_HEIGHT - y2,
           'solid'
         )
       );
+      return { nextX: cursorX + s1 + (pGap + plankW) * 2 + pGap + endW, nextY: y2 };
+    }
+
+    case 'alpine_updraft_ridge': {
+      const s1 = 100;
+      const midW = 90;
+      const s2 = 125;
+      const midY = Math.max(240, cursorY - 65);
+      const endY = Math.max(260, Math.min(420, midY + 45));
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_mid`, cursorX + s1 + 100, midY, midW, VIRTUAL_HEIGHT - midY, 'solid'),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + 100 + midW + 105, endY, s2, VIRTUAL_HEIGHT - endY, 'solid')
+      );
+      windZones.push({
+        id: `${prefix}_gust`,
+        x: cursorX + s1 + 85,
+        y: Math.max(80, midY - 160),
+        w: 165,
+        h: 220,
+        forceX: difficulty > 0.5 ? -220 : 280,
+        forceY: -210,
+        pulsing: true,
+      });
+      return { nextX: cursorX + s1 + 100 + midW + 105 + s2, nextY: endY };
+    }
+
+    // =========================================================================
+    // CHAPTER 3: SUNBAKED DUNES (Desert, Quicksand, Mirage Floors, Pyramids)
+    // =========================================================================
+    case 'desert_quicksand_crossing': {
+      const s1 = 100;
+      const qs1 = 105;
+      const pillar = 68;
+      const qs2 = 105;
+      const s2 = 115;
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_q1`, cursorX + s1, cursorY + 4, qs1, 86, 'quicksand'),
+        makePlatform(`${prefix}_pil`, cursorX + s1 + qs1, cursorY - 6, pillar, VIRTUAL_HEIGHT - (cursorY - 6), 'solid'),
+        makePlatform(`${prefix}_q2`, cursorX + s1 + qs1 + pillar, cursorY + 4, qs2, 86, 'quicksand'),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + qs1 + pillar + qs2, cursorY, s2, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
       if (difficulty > 0.25) {
-        const ceilY = Math.max(55, highY - 155);
-        platforms.push(
-          makePlatform(`${prefix}_roof`, cursorX + wStart - 10, ceilY, 100, 26, 'solid')
-        );
         hazards.push(
-          makeHazard(`${prefix}_cs`, cursorX + wStart + 5, ceilY + 26, 70, 26, 'ceiling_spike', {
-            dir: 'down',
-            triggerDist: 145,
+          makeHazard(`${prefix}_sp`, cursorX + s1 + qs1 + 16, cursorY - 28, 34, 22, 'pop_spike', {
+            dir: 'up',
+            triggerDist: 75,
           })
         );
       }
-      return { nextX: cursorX + wStart + bounceW + 65 + endW, nextY: highY };
+      return { nextX: cursorX + s1 + qs1 + pillar + qs2 + s2, nextY: cursorY };
     }
 
-    case 'ice_slide_saw': {
-      const iceW = 240;
-      const landW = 115;
+    case 'desert_mirage_pit': {
+      const s1 = 105;
+      const mirageW = 108;
+      const s2 = 125;
+      const nextY = Math.max(270, Math.min(430, cursorY + rng.int(-30, 20)));
       platforms.push(
-        makePlatform(`${prefix}_ice`, cursorX, cursorY, iceW, VIRTUAL_HEIGHT - cursorY, 'ice'),
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_mir`, cursorX + s1, cursorY, mirageW, 28, 'fake_floor'),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + mirageW, nextY, s2, VIRTUAL_HEIGHT - nextY, 'solid')
+      );
+      hazards.push(
+        makeHazard(`${prefix}_cactus`, cursorX + s1 + mirageW + 46, nextY - 24, 38, 24, 'spike', { dir: 'up' })
+      );
+      return { nextX: cursorX + s1 + mirageW + s2, nextY };
+    }
+
+    case 'desert_sandstone_steps': {
+      const s1 = 90;
+      const stepW = Math.max(66, Math.round(82 - difficulty * 14));
+      const delay = Math.max(0.22, 0.36 - difficulty * 0.1);
+      const y1 = Math.max(255, cursorY - 28);
+      const y2 = Math.max(245, y1 - 24);
+      const s2 = 115;
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_c1`, cursorX + s1 + gap, y1, stepW, 28, 'crumble', { fallDelay: delay }),
+        makePlatform(`${prefix}_c2`, cursorX + s1 + gap + stepW + gap, y2, stepW, 28, 'crumble', {
+          fallDelay: delay,
+        }),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + (gap + stepW) * 2 + gap, y2, s2, VIRTUAL_HEIGHT - y2, 'solid')
+      );
+      return { nextX: cursorX + s1 + (gap + stepW) * 2 + gap + s2, nextY: y2 };
+    }
+
+    case 'desert_pyramid_climb': {
+      const s1 = 95;
+      const y1 = Math.max(260, cursorY - 42);
+      const y2 = Math.max(225, y1 - 44);
+      const y3 = Math.max(265, Math.min(420, y2 + 48));
+      const stepGap = Math.min(90, gap);
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_p1`, cursorX + s1 + stepGap, y1, 90, VIRTUAL_HEIGHT - y1, 'solid'),
+        makePlatform(`${prefix}_p2`, cursorX + s1 + stepGap + 90 + stepGap, y2, 100, VIRTUAL_HEIGHT - y2, 'solid'),
         makePlatform(
-          `${prefix}_land`,
-          cursorX + iceW + gap,
-          cursorY,
-          landW,
-          VIRTUAL_HEIGHT - cursorY,
+          `${prefix}_p3`,
+          cursorX + s1 + stepGap * 3 + 190,
+          y3,
+          115,
+          VIRTUAL_HEIGHT - y3,
           'solid'
         )
       );
       hazards.push(
+        makeHazard(`${prefix}_sp1`, cursorX + s1 + stepGap + 28, y1 - 24, 34, 24, 'pop_spike', {
+          dir: 'up',
+          triggerDist: 75 + difficulty * 20,
+        })
+      );
+      if (difficulty > 0.35) {
+        hazards.push(
+          makeHazard(`${prefix}_sp2`, cursorX + s1 + stepGap + 90 + stepGap + 30, y2 - 22, 36, 22, 'spike', {
+            dir: 'up',
+          })
+        );
+      }
+      return { nextX: cursorX + s1 + stepGap * 3 + 190 + 115, nextY: y3 };
+    }
+
+    case 'desert_twin_quicksand': {
+      const s1 = 90;
+      const qsW = 140;
+      const bW = 70;
+      const s2 = 125;
+      const highY = Math.max(250, cursorY - 95);
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_qs`, cursorX + s1, cursorY + 4, qsW, 90, 'quicksand'),
+        makePlatform(`${prefix}_b`, cursorX + s1 + 48, cursorY + 12, bW, 30, 'bounce', {
+          bounceForce: -780,
+        }),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + qsW + 40, highY, s2, VIRTUAL_HEIGHT - highY, 'solid')
+      );
+      return { nextX: cursorX + s1 + qsW + 40 + s2, nextY: highY };
+    }
+
+    // =========================================================================
+    // CHAPTER 4: FROZEN GLACIER (Aurora, Snow, Brittle Floes, Frictionless Ice)
+    // =========================================================================
+    case 'glacier_aurora_ledge': {
+      const width = 300;
+      const ledgeY = Math.max(195, cursorY - 72);
+      platforms.push(
+        makePlatform(`${prefix}_fl`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'ice'),
+        makePlatform(`${prefix}_ledge`, cursorX + 82, ledgeY, 132, 24, 'ice')
+      );
+      addCoinArc(coins, `${prefix}_coins`, cursorX + 94, cursorX + 200, ledgeY, 26, 3);
+      critters.push(
+        makeCritter(`${prefix}_frost`, cursorX + 125, cursorY, cursorX + 42, cursorX + width - 24, 54 + difficulty * 24)
+      );
+      return { nextX: cursorX + width, nextY: cursorY };
+    }
+
+    case 'glacier_ice_rink_saw': {
+      const iceW = 240;
+      const landW = 115;
+      platforms.push(
+        makePlatform(`${prefix}_ice`, cursorX, cursorY, iceW, VIRTUAL_HEIGHT - cursorY, 'ice'),
+        makePlatform(`${prefix}_land`, cursorX + iceW + gap, cursorY, landW, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
+      hazards.push(
         makeHazard(`${prefix}_saw`, cursorX + 120, cursorY - 22, 40, 40, 'sawblade', {
           moveAxis: 'y',
-          moveRange: 48,
-          moveSpeed: 2.2 * speedScale,
+          moveRange: 44,
+          moveSpeed: 1.25 * speedScale,
           phase: rng.range(0, Math.PI * 2),
         })
       );
       return { nextX: cursorX + iceW + gap + landW, nextY: cursorY };
     }
 
-    case 'gravity_flip_tunnel': {
+    case 'glacier_ice_spring_vault': {
+      const iceW = 175;
+      const bW = 75;
+      const highY = Math.max(225, cursorY - 115);
+      const endW = 130;
+      platforms.push(
+        makePlatform(`${prefix}_ice`, cursorX, cursorY, iceW, VIRTUAL_HEIGHT - cursorY, 'ice'),
+        makePlatform(`${prefix}_b`, cursorX + iceW, cursorY + 5, bW, VIRTUAL_HEIGHT - cursorY, 'bounce', {
+          bounceForce: -820,
+        }),
+        makePlatform(`${prefix}_end`, cursorX + iceW + bW + 72, highY, endW, VIRTUAL_HEIGHT - highY, 'solid')
+      );
+      hazards.push(
+        makeHazard(`${prefix}_sp`, cursorX + 82, cursorY - 22, 34, 22, 'spike', { dir: 'up' })
+      );
+      return { nextX: cursorX + iceW + bW + 72 + endW, nextY: highY };
+    }
+
+    case 'glacier_shatter_steps': {
+      const s1 = 90;
+      const floeW = 82;
+      const delay = Math.max(0.22, 0.36 - difficulty * 0.12);
+      const stepY = Math.max(250, cursorY - 18);
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_f1`, cursorX + s1 + gap, stepY, floeW, 26, 'crumble', { fallDelay: delay }),
+        makePlatform(`${prefix}_f2`, cursorX + s1 + gap * 2 + floeW, stepY - 12, floeW, 26, 'crumble', { fallDelay: delay }),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + gap * 3 + floeW * 2, cursorY, 120, VIRTUAL_HEIGHT - cursorY, 'ice')
+      );
+      addCoinArc(
+        coins,
+        `${prefix}_arc`,
+        cursorX + s1 + gap + 14,
+        cursorX + s1 + gap * 2 + floeW + floeW - 14,
+        stepY - 10,
+        42,
+        3
+      );
+      return { nextX: cursorX + s1 + gap * 3 + floeW * 2 + 120, nextY: cursorY };
+    }
+
+    case 'glacier_twin_ice_slide': {
+      const ice1 = 165;
+      const ice2 = 165;
+      platforms.push(
+        makePlatform(`${prefix}_i1`, cursorX, cursorY, ice1, VIRTUAL_HEIGHT - cursorY, 'ice'),
+        makePlatform(`${prefix}_i2`, cursorX + ice1 + gap, cursorY, ice2, VIRTUAL_HEIGHT - cursorY, 'ice')
+      );
+      addCoinArc(coins, `${prefix}_arc`, cursorX + ice1 - 10, cursorX + ice1 + gap + 10, cursorY, 54, 3);
+      if (difficulty > 0.35) {
+        hazards.push(
+          makeHazard(`${prefix}_sp`, cursorX + ice1 + gap + 66, cursorY - 22, 34, 22, 'pop_spike', {
+            dir: 'up',
+            triggerDist: 78 + difficulty * 18,
+          })
+        );
+      } else {
+        critters.push(
+          makeCritter(
+            `${prefix}_frost`,
+            cursorX + ice1 + gap + 65,
+            cursorY,
+            cursorX + ice1 + gap + 18,
+            cursorX + ice1 + gap + ice2 - 18,
+            52
+          )
+        );
+      }
+      return { nextX: cursorX + ice1 + gap + ice2, nextY: cursorY };
+    }
+
+    // =========================================================================
+    // CHAPTER 5: MOLTEN CALDERA (Volcano, Lava Glow, Timed Flame Geysers)
+    // =========================================================================
+    case 'volcano_geyser_bridge': {
+      const s1 = 115;
+      const midW = 140;
+      const s2 = 120;
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_mid`, cursorX + s1 + 52, cursorY, midW, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + 52 + midW + 52, cursorY, s2, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
+      hazards.push(
+        makeHazard(`${prefix}_g1`, cursorX + s1 + 10, cursorY - 145, 34, 155, 'geyser', {
+          dir: 'up',
+          cycleDuration: Math.max(2.3, 3.2 - difficulty * 0.6),
+          phase: rng.range(0, 1.5),
+        }),
+        makeHazard(`${prefix}_g2`, cursorX + s1 + 52 + midW + 10, cursorY - 145, 34, 155, 'geyser', {
+          dir: 'up',
+          cycleDuration: Math.max(2.3, 3.2 - difficulty * 0.6),
+          phase: rng.range(1.2, 2.8),
+        })
+      );
+      return { nextX: cursorX + s1 + 52 + midW + 52 + s2, nextY: cursorY };
+    }
+
+    case 'volcano_basalt_crumble': {
+      const s1 = 90;
+      const bW = Math.max(66, Math.round(80 - difficulty * 14));
+      const delay = Math.max(0.22, 0.36 - difficulty * 0.12);
+      const y1 = Math.max(265, cursorY - 24);
+      const s2 = 120;
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_b1`, cursorX + s1 + gap, y1, bW, 28, 'crumble', { fallDelay: delay }),
+        makePlatform(`${prefix}_b2`, cursorX + s1 + gap + bW + gap, y1, bW, 28, 'crumble', { fallDelay: delay }),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + (gap + bW) * 2 + gap, cursorY, s2, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
+      if (difficulty > 0.25) {
+        hazards.push(
+          makeHazard(`${prefix}_sp`, cursorX + s1 + (gap + bW) * 2 + gap + 42, cursorY - 24, 38, 24, 'pop_spike', {
+            dir: 'up',
+            triggerDist: 75,
+          })
+        );
+      }
+      return { nextX: cursorX + s1 + (gap + bW) * 2 + gap + s2, nextY: cursorY };
+    }
+
+    case 'volcano_twin_geysers': {
+      const w = 310;
+      platforms.push(
+        makePlatform(`${prefix}_fl`, cursorX, cursorY, w, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
+      const cycle = Math.max(2.2, 3.0 - difficulty * 0.5);
+      hazards.push(
+        makeHazard(`${prefix}_g1`, cursorX + 95, cursorY - 125, 34, 125, 'geyser', {
+          dir: 'up',
+          cycleDuration: cycle,
+          phase: 0,
+        }),
+        makeHazard(`${prefix}_g2`, cursorX + 205, cursorY - 125, 34, 125, 'geyser', {
+          dir: 'up',
+          cycleDuration: cycle,
+          phase: cycle * 0.5,
+        })
+      );
+      return { nextX: cursorX + w, nextY: cursorY };
+    }
+
+    case 'volcano_magma_saws': {
+      const s1 = 100;
+      const bW = 75;
+      const highY = Math.max(225, cursorY - 115);
+      const s2 = 155;
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_b`, cursorX + s1, cursorY + 4, bW, VIRTUAL_HEIGHT - cursorY, 'bounce', {
+          bounceForce: -820,
+        }),
+        makePlatform(`${prefix}_hi`, cursorX + s1 + bW + 65, highY, s2, VIRTUAL_HEIGHT - highY, 'solid')
+      );
+      hazards.push(
+        makeHazard(`${prefix}_saw`, cursorX + s1 + bW + 135, highY - 20, 40, 40, 'sawblade', {
+          moveAxis: 'x',
+          moveRange: 46,
+          moveSpeed: 1.3 * speedScale,
+          phase: rng.range(0, Math.PI * 2),
+        })
+      );
+      return { nextX: cursorX + s1 + bW + 65 + s2, nextY: highY };
+    }
+
+    case 'volcano_lava_hurdles': {
+      const s1 = 115;
+      const s2 = 140;
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_s2`, cursorX + s1 + 78, cursorY, s2, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_q`, cursorX + s1 + 132, cursorY - 104, 34, 34, 'mystery')
+      );
+      addCoinArc(coins, `${prefix}_arc`, cursorX + s1 + 8, cursorX + s1 + 70, cursorY - 38, 48, 3);
+      hazards.push(
+        makeHazard(`${prefix}_g`, cursorX + s1 + 22, cursorY - 135, 34, 145, 'geyser', {
+          dir: 'up',
+          cycleDuration: 2.8,
+          phase: rng.range(0, 2.0),
+        })
+      );
+      return { nextX: cursorX + s1 + 78 + s2, nextY: cursorY };
+    }
+
+    // =========================================================================
+    // CHAPTER 6: ORBITAL STATION (Reverse Gravity, Elevators, Plasma Rings)
+    // =========================================================================
+    case 'orbital_gravity_flip': {
       const entryW = 100;
-      const ceilW = 260;
+      const ceilW = 255;
       const exitW = 120;
       const ceilY = 105;
       const exitY = 405;
       platforms.push(
         makePlatform(`${prefix}_en`, cursorX, cursorY, entryW, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_ceil`, cursorX + entryW - 10, ceilY, ceilW, 32, 'solid'),
-        makePlatform(
-          `${prefix}_ex`,
-          cursorX + entryW + ceilW - 20,
-          exitY,
-          exitW,
-          VIRTUAL_HEIGHT - exitY,
-          'solid'
-        )
+        makePlatform(`${prefix}_ceil`, cursorX + entryW - 10, ceilY, ceilW, 30, 'solid'),
+        makePlatform(`${prefix}_ex`, cursorX + entryW + ceilW - 20, exitY, exitW, VIRTUAL_HEIGHT - exitY, 'solid')
       );
-      if (difficulty > 0.35) {
+      if (difficulty > 0.25) {
         hazards.push(
-          makeHazard(`${prefix}_cpop`, cursorX + entryW + 100, ceilY + 32, 48, 26, 'pop_spike', {
+          makeHazard(`${prefix}_cpop`, cursorX + entryW + 100, ceilY + 30, 44, 24, 'pop_spike', {
             dir: 'down',
-            triggerDist: 85,
+            triggerDist: 82,
           })
         );
       }
@@ -849,221 +1011,45 @@ function appendChunk(
       return { nextX: cursorX + entryW + ceilW - 20 + exitW, nextY: exitY };
     }
 
-    case 'moving_beam_trap': {
-      const startW = 90;
-      const beamW = 95;
-      const endW = 110;
-      const nextY = Math.max(260, Math.min(430, cursorY + rng.int(-35, 30)));
+    case 'orbital_elevator_shaft': {
+      const startW = 95;
+      const liftW = 92;
+      const topY = Math.max(230, cursorY - 105);
+      const endW = 140;
       platforms.push(
-        makePlatform(`${prefix}_s1`, cursorX, cursorY, startW, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_mv`, cursorX + startW + 65, cursorY, beamW, 28, 'moving', {
-          moveAxis: 'x',
-          moveRange: 50,
-          moveSpeed: 1.7 * speedScale,
+        makePlatform(`${prefix}_s0`, cursorX, cursorY, startW, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_lift`, cursorX + startW + 60, cursorY - 45, liftW, 26, 'moving', {
+          moveAxis: 'y',
+          moveRange: 56,
+          moveSpeed: 1.35 * speedScale,
           phase: rng.range(0, Math.PI),
         }),
-        makePlatform(
-          `${prefix}_s2`,
-          cursorX + startW + 65 + beamW + 75,
-          nextY,
-          endW,
-          VIRTUAL_HEIGHT - nextY,
-          'solid'
-        )
-      );
-      if (difficulty > 0.45) {
-        hazards.push(
-          makeHazard(
-            `${prefix}_pop`,
-            cursorX + startW + 65 + beamW + 105,
-            nextY - 26,
-            44,
-            26,
-            'pop_spike',
-            { dir: 'up', triggerDist: 75 }
-          )
-        );
-      }
-      return { nextX: cursorX + startW + 65 + beamW + 75 + endW, nextY };
-    }
-
-    case 'stair_spike_hurdles': {
-      const y1 = Math.max(250, cursorY - 40);
-      const y2 = Math.max(220, y1 - 45);
-      const y3 = Math.max(255, Math.min(420, y2 + 50));
-      const stepGap = Math.min(92, gap);
-      platforms.push(
-        makePlatform(`${prefix}_s0`, cursorX, cursorY, 95, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_h1`, cursorX + 95 + stepGap, y1, 85, VIRTUAL_HEIGHT - y1, 'solid'),
-        makePlatform(
-          `${prefix}_h2`,
-          cursorX + 95 + stepGap + 85 + stepGap,
-          y2,
-          95,
-          VIRTUAL_HEIGHT - y2,
-          'solid'
-        ),
-        makePlatform(
-          `${prefix}_h3`,
-          cursorX + 95 + (stepGap + 85) * 2 + 10 + stepGap,
-          y3,
-          105,
-          VIRTUAL_HEIGHT - y3,
-          'solid'
-        )
+        makePlatform(`${prefix}_top`, cursorX + startW + 60 + liftW + 65, topY, endW, VIRTUAL_HEIGHT - topY, 'solid')
       );
       hazards.push(
-        makeHazard(
-          `${prefix}_sp1`,
-          cursorX + 95 + stepGap + 24,
-          y1 - 22,
-          36,
-          22,
-          'spike',
-          { dir: 'up' }
-        )
-      );
-      if (difficulty > 0.2) {
-        hazards.push(
-          makeHazard(
-            `${prefix}_pop2`,
-            cursorX + 95 + stepGap + 85 + stepGap + 26,
-            y2 - 26,
-            42,
-            26,
-            'pop_spike',
-            { dir: 'up', triggerDist: 80 }
-          )
-        );
-      }
-      return {
-        nextX: cursorX + 95 + (stepGap + 85) * 2 + 10 + stepGap + 105,
-        nextY: y3,
-      };
-    }
-
-    case 'twin_saw_bounce': {
-      const highY = Math.max(215, cursorY - 125);
-      platforms.push(
-        makePlatform(`${prefix}_s0`, cursorX, cursorY, 95, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(
-          `${prefix}_b`,
-          cursorX + 95,
-          cursorY + 6,
-          85,
-          VIRTUAL_HEIGHT - cursorY,
-          'bounce',
-          { bounceForce: -830 }
-        ),
-        makePlatform(
-          `${prefix}_hi`,
-          cursorX + 245,
-          highY,
-          170,
-          VIRTUAL_HEIGHT - highY,
-          'solid'
-        )
-      );
-      hazards.push(
-        makeHazard(`${prefix}_saw1`, cursorX + 185, highY + 35, 38, 38, 'sawblade', {
+        makeHazard(`${prefix}_saw`, cursorX + startW + 60 + liftW + 14, topY - 42, 38, 38, 'sawblade', {
           moveAxis: 'y',
-          moveRange: 42,
-          moveSpeed: 2.2 * speedScale,
-          phase: rng.range(0, Math.PI * 2),
-        }),
-        makeHazard(`${prefix}_saw2`, cursorX + 325, highY - 18, 38, 38, 'sawblade', {
-          moveAxis: 'x',
-          moveRange: 48,
-          moveSpeed: 2.0 * speedScale,
+          moveRange: 36,
+          moveSpeed: 1.25 * speedScale,
           phase: rng.range(0, Math.PI * 2),
         })
       );
-      return { nextX: cursorX + 415, nextY: highY };
+      return { nextX: cursorX + startW + 60 + liftW + 65 + endW, nextY: topY };
     }
 
-    case 'bridge_betrayal': {
-      const startW = 90;
-      const segA = 80;
-      const segB = 75;
-      const segC = 80;
-      const endW = 115;
-      const deckY = Math.max(250, Math.min(410, cursorY - 15));
-      platforms.push(
-        makePlatform(`${prefix}_s0`, cursorX, cursorY, startW, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_t1`, cursorX + startW + 30, deckY, segA, 28, 'trapdoor', {
-          triggerOnStep: true,
-          fallDelay: Math.max(0.09, 0.16 - difficulty * 0.06),
-        }),
-        makePlatform(`${prefix}_m1`, cursorX + startW + 30 + segA + 55, deckY, segB, 28, 'solid'),
-        makePlatform(
-          `${prefix}_c1`,
-          cursorX + startW + 30 + segA + 55 + segB + 55,
-          deckY - 20,
-          segC,
-          28,
-          'crumble',
-          { fallDelay: Math.max(0.24, 0.36 - difficulty * 0.1) }
-        ),
-        makePlatform(
-          `${prefix}_s1`,
-          cursorX + startW + 30 + segA + 55 + segB + 55 + segC + 60,
-          deckY,
-          endW,
-          VIRTUAL_HEIGHT - deckY,
-          'solid'
-        )
-      );
-      hazards.push(
-        makeHazard(
-          `${prefix}_saw`,
-          cursorX + startW + 30 + segA + 70,
-          deckY - 62,
-          38,
-          38,
-          'sawblade',
-          {
-            moveAxis: 'x',
-            moveRange: 65,
-            moveSpeed: 2.0 * speedScale,
-            phase: rng.range(0, Math.PI * 2),
-          }
-        )
-      );
-      return {
-        nextX: cursorX + startW + 30 + segA + 55 + segB + 55 + segC + 60 + endW,
-        nextY: deckY,
-      };
-    }
-
-    case 'double_decker': {
-      const entryW = 100;
+    case 'orbital_dual_deck': {
+      const entryW = 95;
       const bW = 70;
-      const laneW = 240;
+      const laneW = 225;
       const exitW = 115;
-      const highY = Math.max(210, cursorY - 135);
+      const highY = Math.max(215, cursorY - 130);
       platforms.push(
         makePlatform(`${prefix}_s0`, cursorX, cursorY, entryW, VIRTUAL_HEIGHT - cursorY, 'solid'),
         makePlatform(`${prefix}_b`, cursorX + entryW, cursorY + 4, bW, VIRTUAL_HEIGHT - cursorY, 'bounce', {
           bounceForce: -820,
         }),
-        // Low risky lane
-        makePlatform(
-          `${prefix}_low`,
-          cursorX + entryW + bW + 10,
-          cursorY,
-          laneW,
-          VIRTUAL_HEIGHT - cursorY,
-          'solid'
-        ),
-        // High fast lane
-        makePlatform(
-          `${prefix}_hi`,
-          cursorX + entryW + bW + 40,
-          highY,
-          laneW - 35,
-          26,
-          'solid'
-        ),
+        makePlatform(`${prefix}_low`, cursorX + entryW + bW + 10, cursorY, laneW, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_hi`, cursorX + entryW + bW + 40, highY, laneW - 35, 26, 'solid'),
         makePlatform(
           `${prefix}_ex`,
           cursorX + entryW + bW + 10 + laneW + 65,
@@ -1074,381 +1060,801 @@ function appendChunk(
         )
       );
       hazards.push(
-        makeHazard(
-          `${prefix}_lpop1`,
-          cursorX + entryW + bW + 75,
-          cursorY - 26,
-          44,
-          26,
-          'pop_spike',
-          { dir: 'up', triggerDist: 80 }
-        ),
-        makeHazard(
-          `${prefix}_lpop2`,
-          cursorX + entryW + bW + 170,
-          cursorY - 26,
-          44,
-          26,
-          'pop_spike',
-          { dir: 'up', triggerDist: 80 }
-        ),
-        makeHazard(
-          `${prefix}_hsaw`,
-          cursorX + entryW + bW + 135,
-          highY - 22,
-          36,
-          36,
-          'sawblade',
-          {
-            moveAxis: 'y',
-            moveRange: 34,
-            moveSpeed: 2.1 * speedScale,
-            phase: rng.range(0, Math.PI * 2),
-          }
-        )
+        makeHazard(`${prefix}_lp1`, cursorX + entryW + bW + 85, cursorY - 24, 42, 24, 'pop_spike', {
+          dir: 'up',
+          triggerDist: 78,
+        }),
+        makeHazard(`${prefix}_hsaw`, cursorX + entryW + bW + 135, highY - 22, 36, 36, 'sawblade', {
+          moveAxis: 'y',
+          moveRange: 34,
+          moveSpeed: 1.3 * speedScale,
+          phase: rng.range(0, Math.PI * 2),
+        })
       );
       return { nextX: cursorX + entryW + bW + 10 + laneW + 65 + exitW, nextY: cursorY };
     }
 
-    case 'elevator_shaft': {
-      const startW = 95;
-      const liftW = 90;
-      const topY = Math.max(230, cursorY - 105);
-      const endW = 140;
+    case 'orbital_zero_g_hurdles': {
+      const en = 95;
+      const ceilW = 240;
+      const ex = 115;
+      const ceilY = 100;
       platforms.push(
-        makePlatform(`${prefix}_s0`, cursorX, cursorY, startW, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_lift`, cursorX + startW + 60, cursorY - 45, liftW, 26, 'moving', {
-          moveAxis: 'y',
-          moveRange: 58,
-          moveSpeed: 1.85 * speedScale,
+        makePlatform(`${prefix}_en`, cursorX, cursorY, en, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_ceil`, cursorX + en - 10, ceilY, ceilW, 30, 'solid'),
+        makePlatform(`${prefix}_churd`, cursorX + en + 105, ceilY + 30, 40, 36, 'solid'),
+        makePlatform(`${prefix}_ex`, cursorX + en + ceilW - 15, cursorY, ex, VIRTUAL_HEIGHT - cursorY, 'solid')
+      );
+      gravityZones.push({
+        id: `${prefix}_gz`,
+        x: cursorX + en - 5,
+        y: 80,
+        w: ceilW - 15,
+        h: 375,
+        gravityScale: -1,
+      });
+      return { nextX: cursorX + en + ceilW - 15 + ex, nextY: cursorY };
+    }
+
+    case 'orbital_moving_deck':
+    default: {
+      const s1 = 90;
+      const mvW = 92;
+      const s2 = 120;
+      const nextY = Math.max(260, Math.min(425, cursorY + rng.int(-30, 25)));
+      platforms.push(
+        makePlatform(`${prefix}_s1`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_mv`, cursorX + s1 + 62, cursorY, mvW, 26, 'moving', {
+          moveAxis: 'x',
+          moveRange: 48,
+          moveSpeed: 1.35 * speedScale,
           phase: rng.range(0, Math.PI),
         }),
-        makePlatform(
-          `${prefix}_top`,
-          cursorX + startW + 60 + liftW + 65,
-          topY,
-          endW,
-          VIRTUAL_HEIGHT - topY,
-          'solid'
-        )
+        makePlatform(`${prefix}_s2`, cursorX + s1 + 62 + mvW + 72, nextY, s2, VIRTUAL_HEIGHT - nextY, 'solid')
       );
       hazards.push(
-        makeHazard(
-          `${prefix}_saw`,
-          cursorX + startW + 60 + liftW + 14,
-          topY - 42,
-          38,
-          38,
-          'sawblade',
-          {
-            moveAxis: 'y',
-            moveRange: 36,
-            moveSpeed: 2.0 * speedScale,
-            phase: rng.range(0, Math.PI * 2),
+        makeHazard(`${prefix}_saw`, cursorX + s1 + 62 + mvW + 18, nextY - 40, 36, 36, 'sawblade', {
+          moveAxis: 'y',
+          moveRange: 38,
+          moveSpeed: 1.25 * speedScale,
+          phase: rng.range(0, Math.PI * 2),
+        })
+      );
+      return { nextX: cursorX + s1 + 62 + mvW + 72 + s2, nextY };
+    }
+  }
+}
+
+function appendStageArchetypeSetpiece(
+  stageInCh: number,
+  chapterNum: number,
+  cursorX: number,
+  cursorY: number,
+  difficulty: number,
+  rng: Rng,
+  platforms: Platform[],
+  hazards: Hazard[],
+  coins: Coin[],
+  critters: PatrolCritter[],
+  gravityZones: GravityZone[],
+  windZones: WindZone[]
+): { nextX: number; nextY: number } {
+  const prefix = `arch_s${stageInCh}`;
+  const deckKind: Platform['kind'] = chapterNum === 4 ? 'ice' : 'solid';
+  const speedScale = 0.8 + difficulty * 0.7 + (chapterNum - 1) * 0.06;
+
+  switch (stageInCh) {
+    case 2: {
+      // Ascending Staircase Climb high into the sky!
+      let x = cursorX;
+      let y = cursorY;
+      const stepW = 92;
+      const stepGap = 54;
+      for (let s = 0; s < 3; s++) {
+        x += stepGap;
+        y = Math.max(205, y - 56);
+        platforms.push(makePlatform(`${prefix}_step_${s}`, x, y, stepW, 26, deckKind));
+        addCoinArc(coins, `${prefix}_c_${s}`, x + 16, x + stepW - 16, y, 24, 2);
+        x += stepW;
+      }
+      platforms.push(makePlatform(`${prefix}_summit_q`, x - 64, y - 96, 34, 34, 'mystery'));
+      return { nextX: x, nextY: y };
+    }
+
+    case 3: {
+      // Open-abyss Floating Sky Islands (no ground pillars!)
+      let x = cursorX;
+      let y = cursorY - 24;
+      const islands = [
+        { w: 118, dy: -22 },
+        { w: 108, dy: -36 },
+        { w: 128, dy: 28 },
+      ];
+      islands.forEach((isl, idx) => {
+        const g = 68 + idx * 6;
+        addCoinArc(coins, `${prefix}_gap_${idx}`, x + 6, x + g - 6, y, 48, 3);
+        x += g;
+        y = Math.max(210, Math.min(395, y + isl.dy));
+        platforms.push(makePlatform(`${prefix}_isl_${idx}`, x, y, isl.w, 26, deckKind));
+        if (idx === 1) {
+          if (chapterNum === 2) {
+            windZones.push({
+              id: `${prefix}_wind`,
+              x: x - 20,
+              y: Math.max(70, y - 165),
+              w: isl.w + 70,
+              h: 195,
+              forceX: 300,
+              forceY: -90,
+              pulsing: false,
+            });
+          } else {
+            critters.push(makeCritter(`${prefix}_cr`, x + 36, y, x + 12, x + isl.w - 12, 52));
           }
-        )
-      );
-      if (difficulty > 0.2) {
-        hazards.push(
-          makeHazard(
-            `${prefix}_pop`,
-            cursorX + startW + 60 + liftW + 115,
-            topY - 24,
-            40,
-            24,
-            'pop_spike',
-            { dir: 'up', triggerDist: 75 }
-          )
-        );
-      }
-      return { nextX: cursorX + startW + 60 + liftW + 65 + endW, nextY: topY };
+        }
+        x += isl.w;
+      });
+      return { nextX: x, nextY: y };
     }
 
-    case 'ice_spring_combo': {
-      const iceW = 190;
-      const bW = 75;
-      const highY = Math.max(225, cursorY - 110);
-      const endW = 125;
+    case 4: {
+      // High & Low Mario Twin-Route Split!
+      const stepW = 76;
+      const laneW = 265;
+      const stepY = Math.max(230, cursorY - 56);
+      const highY = Math.max(175, stepY - 56);
+      // Entry stepping stone onto upper sky deck
       platforms.push(
-        makePlatform(`${prefix}_ice`, cursorX, cursorY, iceW, VIRTUAL_HEIGHT - cursorY, 'ice'),
-        makePlatform(
-          `${prefix}_b`,
-          cursorX + iceW,
-          cursorY + 6,
-          bW,
-          VIRTUAL_HEIGHT - cursorY,
-          'bounce',
-          { bounceForce: -820 }
-        ),
-        makePlatform(
-          `${prefix}_end`,
-          cursorX + iceW + bW + 75,
-          highY,
-          endW,
-          VIRTUAL_HEIGHT - highY,
-          'solid'
-        )
+        makePlatform(`${prefix}_low`, cursorX, cursorY, laneW + 90, VIRTUAL_HEIGHT - cursorY, deckKind),
+        makePlatform(`${prefix}_step`, cursorX + 18, stepY, stepW, 22, 'solid'),
+        makePlatform(`${prefix}_high`, cursorX + 108, highY, laneW - 35, 24, 'solid'),
+        makePlatform(`${prefix}_q1`, cursorX + 145, highY - 92, 34, 34, 'mystery'),
+        makePlatform(`${prefix}_q2`, cursorX + 225, highY - 92, 34, 34, 'mystery')
       );
-      hazards.push(
-        makeHazard(`${prefix}_sp`, cursorX + 85, cursorY - 22, 36, 22, 'spike', { dir: 'up' })
+      addCoinArc(coins, `${prefix}_hi_coins`, cursorX + 122, cursorX + 108 + laneW - 55, highY, 26, 4);
+      critters.push(
+        makeCritter(`${prefix}_low_c1`, cursorX + 120, cursorY, cursorX + 75, cursorX + laneW + 40, 58),
+        makeCritter(`${prefix}_low_c2`, cursorX + 240, cursorY, cursorX + 160, cursorX + laneW + 75, -62)
       );
-      if (difficulty > 0.3) {
-        hazards.push(
-          makeHazard(
-            `${prefix}_saw`,
-            cursorX + iceW + bW + 30,
-            highY + 12,
-            36,
-            36,
-            'sawblade',
-            {
-              moveAxis: 'y',
-              moveRange: 40,
-              moveSpeed: 2.2 * speedScale,
-              phase: rng.range(0, Math.PI * 2),
-            }
-          )
-        );
-      }
-      return { nextX: cursorX + iceW + bW + 75 + endW, nextY: highY };
+      return { nextX: cursorX + laneW + 90, nextY: cursorY };
     }
 
-    case 'collapsing_runway': {
-      const entryW = 85;
-      const slabW = 88;
-      const slabCount = 4;
-      const exitW = 115;
-      const fallDelay = Math.max(0.11, 0.21 - difficulty * 0.08);
+    case 5: {
+      // Deep Valley Spring & Bounce Tower Vault!
+      const valleyY = 445;
+      const towerY = Math.max(225, valleyY - 135);
+      const bW = 76;
+      const towerW = 145;
       platforms.push(
-        makePlatform(`${prefix}_en`, cursorX, cursorY, entryW, VIRTUAL_HEIGHT - cursorY, 'solid')
+        makePlatform(`${prefix}_drop`, cursorX, valleyY, 105, VIRTUAL_HEIGHT - valleyY, 'solid'),
+        makePlatform(`${prefix}_spr`, cursorX + 105, valleyY + 4, bW, VIRTUAL_HEIGHT - valleyY, 'bounce', {
+          bounceForce: -835,
+        }),
+        makePlatform(`${prefix}_tower`, cursorX + 105 + bW + 75, towerY, towerW, VIRTUAL_HEIGHT - towerY, deckKind)
       );
-      for (let s = 0; s < slabCount; s++) {
+      addCoinArc(
+        coins,
+        `${prefix}_vault_coins`,
+        cursorX + 105 + bW * 0.5,
+        cursorX + 105 + bW + 95,
+        towerY - 24,
+        58,
+        4
+      );
+      return { nextX: cursorX + 105 + bW + 75 + towerW, nextY: towerY };
+    }
+
+    case 6: {
+      // Mario Mystery Row & Stomp-Chain Critter Parade!
+      const deckW = 340;
+      platforms.push(
+        makePlatform(`${prefix}_deck`, cursorX, cursorY, deckW, VIRTUAL_HEIGHT - cursorY, deckKind),
+        makePlatform(`${prefix}_q1`, cursorX + 95, cursorY - 102, 34, 34, 'mystery'),
+        makePlatform(`${prefix}_q2`, cursorX + 137, cursorY - 102, 34, 34, 'mystery'),
+        makePlatform(`${prefix}_q3`, cursorX + 179, cursorY - 102, 34, 34, 'mystery')
+      );
+      critters.push(
+        makeCritter(`${prefix}_c1`, cursorX + 95, cursorY, cursorX + 40, cursorX + 185, 58),
+        makeCritter(`${prefix}_c2`, cursorX + 215, cursorY, cursorX + 145, cursorX + deckW - 25, -64)
+      );
+      addCoinArc(coins, `${prefix}_top_coins`, cursorX + 95, cursorX + 213, cursorY - 118, 22, 3);
+      return { nextX: cursorX + deckW, nextY: cursorY };
+    }
+
+    case 7: {
+      // Suspended Moving Skyway Gauntlet!
+      const s1 = 85;
+      const mW = 88;
+      const restW = 90;
+      const y1 = Math.max(255, cursorY - 28);
+      const y2 = Math.max(245, y1 - 32);
+      platforms.push(
+        makePlatform(`${prefix}_s0`, cursorX, cursorY, s1, VIRTUAL_HEIGHT - cursorY, 'solid'),
+        makePlatform(`${prefix}_m1`, cursorX + s1 + 56, y1, mW, 24, 'moving', {
+          moveAxis: 'x',
+          moveRange: 44,
+          moveSpeed: 1.75 * speedScale,
+          phase: 0,
+        }),
+        makePlatform(`${prefix}_rest`, cursorX + s1 + 56 + mW + 64, y1, restW, 26, deckKind),
+        makePlatform(`${prefix}_m2`, cursorX + s1 + 56 + mW + 64 + restW + 52, y2, mW, 24, 'moving', {
+          moveAxis: 'y',
+          moveRange: 42,
+          moveSpeed: 1.85 * speedScale,
+          phase: Math.PI * 0.5,
+        })
+      );
+      addCoinArc(coins, `${prefix}_mcoins`, cursorX + s1 + 60, cursorX + s1 + 56 + mW + 60, y1, 46, 3);
+      return { nextX: cursorX + s1 + 56 + mW + 64 + restW + 52 + mW, nextY: y2 };
+    }
+
+    case 8: {
+      // Fast Collapse / Sinking Chain Rush!
+      let x = cursorX;
+      const y = cursorY;
+      const stepKind: Platform['kind'] =
+        chapterNum === 1 ? 'trapdoor' : chapterNum === 3 ? 'crumble' : 'crumble';
+      const delay = Math.max(0.18, 0.3 - difficulty * 0.08);
+      for (let k = 0; k < 4; k++) {
+        const w = 78;
+        const g = 54;
+        const stepY = y - (k % 2) * 18;
+        x += g;
         platforms.push(
-          makePlatform(
-            `${prefix}_t${s}`,
-            cursorX + entryW + s * slabW,
-            cursorY,
-            slabW,
-            VIRTUAL_HEIGHT - cursorY,
-            'trapdoor',
-            {
-              triggerOnStep: true,
-              fallDelay,
-            }
-          )
-        );
-      }
-      const exitX = cursorX + entryW + slabCount * slabW;
-      platforms.push(
-        makePlatform(`${prefix}_ex`, exitX, cursorY, exitW, VIRTUAL_HEIGHT - cursorY, 'solid')
-      );
-      if (difficulty > 0.25) {
-        hazards.push(
-          makeHazard(`${prefix}_pop`, exitX + 45, cursorY - 24, 40, 24, 'pop_spike', {
-            dir: 'up',
-            triggerDist: 78 + difficulty * 22,
+          makePlatform(`${prefix}_col_${k}`, x, stepY, w, stepKind === 'trapdoor' ? VIRTUAL_HEIGHT - stepY : 26, stepKind, {
+            triggerOnStep: true,
+            fallDelay: delay,
           })
         );
+        coins.push(makeCoin(`${prefix}_cc_${k}`, x + w * 0.5, stepY - 32, k * 0.5));
+        x += w;
       }
-      return { nextX: exitX + exitW, nextY: cursorY };
+      return { nextX: x, nextY: y };
     }
 
-    case 'crumble_steps':
-    default: {
-      const stepW = Math.max(66, Math.round(84 - difficulty * 16));
-      const stepGap = Math.min(104, gap);
-      const y1 = Math.max(260, Math.min(430, cursorY - 25));
-      const y2 = Math.max(260, Math.min(430, y1 - 20));
-      const endW = 115;
-      const crumbleDelay = Math.max(0.22, 0.36 - difficulty * 0.12);
+    case 9: {
+      // Dramatic High Cliff Descent & Ascent!
+      let x = cursorX;
+      let y = cursorY;
+      const tiers = [70, 68, -56, -54];
+      tiers.forEach((dy, idx) => {
+        x += 62;
+        y = Math.max(210, Math.min(425, y + dy));
+        const w = 104;
+        platforms.push(makePlatform(`${prefix}_tier_${idx}`, x, y, w, 26, deckKind));
+        addCoinArc(coins, `${prefix}_dc_${idx}`, x - 48, x + 16, Math.min(y, y - dy), 36, 2);
+        if (idx === 1) {
+          critters.push(makeCritter(`${prefix}_cr`, x + 36, y, x + 10, x + w - 10, 62));
+        }
+        x += w;
+      });
+      return { nextX: x, nextY: y };
+    }
+
+    case 10: {
+      // Chapter Grand Finale Multi-Tier Gauntlet!
+      const stepW = 86;
+      const y1 = Math.max(255, cursorY - 54);
+      const y2 = Math.max(210, y1 - 54);
       platforms.push(
-        makePlatform(`${prefix}_s0`, cursorX, cursorY, 85, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_c1`, cursorX + 85 + stepGap, y1, stepW, 28, 'crumble', {
-          fallDelay: crumbleDelay,
-        }),
-        makePlatform(
-          `${prefix}_c2`,
-          cursorX + 85 + stepGap + stepW + stepGap,
+        makePlatform(`${prefix}_f1`, cursorX + 54, y1, stepW, 26, deckKind),
+        makePlatform(`${prefix}_f2`, cursorX + 54 + stepW + 58, y2, 160, 26, deckKind),
+        makePlatform(`${prefix}_fq`, cursorX + 54 + stepW + 120, y2 - 96, 34, 34, 'mystery'),
+        makePlatform(`${prefix}_mv`, cursorX + 54 + stepW + 58 + 160 + 60, y2 + 30, 92, 24, 'moving', {
+          moveAxis: 'x',
+          moveRange: 44,
+          moveSpeed: 2.0 * speedScale,
+          phase: 0.4,
+        })
+      );
+      addCoinArc(coins, `${prefix}_fc`, cursorX + 54 + stepW + 76, cursorX + 54 + stepW + 202, y2, 32, 3);
+      critters.push(
+        makeCritter(
+          `${prefix}_boss_bot`,
+          cursorX + 54 + stepW + 115,
           y2,
-          stepW,
-          28,
-          'crumble',
-          { fallDelay: crumbleDelay }
-        ),
-        makePlatform(
-          `${prefix}_s1`,
-          cursorX + 85 + (stepGap + stepW) * 2 + stepGap,
-          y2,
-          endW,
-          VIRTUAL_HEIGHT - y2,
-          'solid'
+          cursorX + 54 + stepW + 68,
+          cursorX + 54 + stepW + 208,
+          72
         )
       );
-      if (difficulty > 0.35) {
-        hazards.push(
-          makeHazard(
-            `${prefix}_pop`,
-            cursorX + 85 + (stepGap + stepW) * 2 + stepGap + 35,
-            y2 - 24,
-            40,
-            24,
-            'pop_spike',
-            { dir: 'up', triggerDist: 75 }
-          )
-        );
+      if (chapterNum === 6) {
+        gravityZones.push({
+          id: `${prefix}_gz`,
+          x: cursorX + 40,
+          y: 70,
+          w: 170,
+          h: 220,
+          gravityScale: -1,
+        });
       }
-      return {
-        nextX: cursorX + 85 + (stepGap + stepW) * 2 + stepGap + endW,
-        nextY: y2,
-      };
+      void rng;
+      return { nextX: cursorX + 54 + stepW + 58 + 160 + 60 + 92, nextY: y2 + 30 };
+    }
+
+    case 1:
+    default:
+      return { nextX: cursorX, nextY: cursorY };
+  }
+}
+
+function generateBonusRoom(
+  chapterNum: number,
+  stageInCh: number
+): BonusRoomData {
+  const themes: BonusTheme[] = ['crystal_cavern', 'gold_vault', 'starlight_bunker'];
+  const theme = themes[(chapterNum + stageInCh) % themes.length];
+  const titles: Record<BonusTheme, string> = {
+    crystal_cavern: 'Crystal Pipe Cavern',
+    gold_vault: 'Hidden Gold Vault',
+    starlight_bunker: 'Starlight Treasure Room',
+  };
+
+  const worldWidth = 1040;
+  const floorY = 435;
+  const ceilH = 44;
+  const platforms: Platform[] = [
+    makePlatform('bonus_floor', 0, floorY, worldWidth, VIRTUAL_HEIGHT - floorY, 'solid'),
+    makePlatform('bonus_ceil', 0, 0, worldWidth, ceilH, 'solid'),
+    makePlatform('bonus_wall_l', 0, ceilH, 28, floorY - ceilH, 'solid'),
+    makePlatform('bonus_wall_r', worldWidth - 28, ceilH, 28, floorY - ceilH, 'solid'),
+  ];
+  const coins: Coin[] = [];
+  const critters: PatrolCritter[] = [];
+  const pipes: WarpPipe[] = [];
+
+  const layoutVariant = (chapterNum * 2 + stageInCh) % 3;
+  if (layoutVariant === 0) {
+    // Double-Deck Coin Vault with bounce spring up to golden sky bridge
+    platforms.push(
+      makePlatform('bonus_b1', 210, floorY - 12, 72, 16, 'bounce', { bounceForce: -780 }),
+      makePlatform('bonus_hi', 310, 235, 360, 26, 'solid'),
+      makePlatform('bonus_q1', 390, 138, 34, 34, 'mystery'),
+      makePlatform('bonus_q2', 495, 138, 34, 34, 'mystery')
+    );
+    for (let i = 0; i < 8; i++) {
+      coins.push(makeCoin(`bc_hi_${i}`, 335 + i * 42, 200 - (i % 2) * 14, i * 0.4));
+    }
+    for (let i = 0; i < 7; i++) {
+      coins.push(makeCoin(`bc_lo_${i}`, 340 + i * 52, floorY - 34, i * 0.6));
+    }
+    critters.push(makeCritter('bonus_cr1', 460, floorY, 330, 740, 56));
+  } else if (layoutVariant === 1) {
+    // Staircase Treasury
+    platforms.push(
+      makePlatform('bonus_st1', 220, 365, 110, 24, 'solid'),
+      makePlatform('bonus_st2', 360, 300, 120, 24, 'solid'),
+      makePlatform('bonus_st3', 515, 240, 220, 24, 'solid'),
+      makePlatform('bonus_q1', 560, 142, 34, 34, 'mystery'),
+      makePlatform('bonus_q2', 640, 142, 34, 34, 'mystery')
+    );
+    addCoinArc(coins, 'bc_s1', 235, 315, 365, 24, 3);
+    addCoinArc(coins, 'bc_s2', 375, 465, 300, 24, 3);
+    for (let i = 0; i < 6; i++) {
+      coins.push(makeCoin(`bc_top_${i}`, 535 + i * 36, 206, i * 0.5));
+      coins.push(makeCoin(`bc_bot_${i}`, 360 + i * 68, floorY - 34, i * 0.4));
+    }
+    critters.push(makeCritter('bonus_cr1', 520, floorY, 340, 770, -60));
+  } else {
+    // Floating Crystal Vault
+    platforms.push(
+      makePlatform('bonus_d1', 220, 335, 145, 24, 'solid'),
+      makePlatform('bonus_d2', 425, 265, 170, 24, 'solid'),
+      makePlatform('bonus_d3', 655, 335, 145, 24, 'solid'),
+      makePlatform('bonus_q1', 492, 165, 34, 34, 'mystery')
+    );
+    for (let i = 0; i < 4; i++) {
+      coins.push(makeCoin(`bc_d1_${i}`, 245 + i * 32, 302, i * 0.4));
+      coins.push(makeCoin(`bc_d2_${i}`, 450 + i * 38, 232, i * 0.5));
+      coins.push(makeCoin(`bc_d3_${i}`, 680 + i * 32, 302, i * 0.6));
+    }
+    for (let i = 0; i < 5; i++) {
+      coins.push(makeCoin(`bc_fl_${i}`, 300 + i * 95, floorY - 32, i * 0.7));
+    }
+    critters.push(makeCritter('bonus_cr1', 480, floorY, 260, 760, 62));
+  }
+
+  // Exit Pipe cleanly placed on right side
+  pipes.push(makePipe('bonus_exit_pipe', 895, floorY, 72, 'exit', { colorScheme: 'gold' }));
+
+  return {
+    theme,
+    title: titles[theme],
+    worldWidth,
+    spawn: { x: 86, y: floorY - PLAYER_H },
+    platforms,
+    coins,
+    critters,
+    pipes,
+  };
+}
+
+function buildOpeningArea(
+  openingStyle: number,
+  chapterNum: number,
+  platforms: Platform[],
+  pipes: WarpPipe[],
+  coins: Coin[],
+  critters: PatrolCritter[]
+): { nextX: number; nextY: number; startY: number } {
+  const deckKind: Platform['kind'] = chapterNum === 4 ? 'ice' : 'solid';
+  switch (openingStyle) {
+    case 1: {
+      // Immediate Ascending Mario Step Blocks
+      const startY = GROUND_Y;
+      platforms.push(
+        makePlatform('start_pad', 0, startY, 210, VIRTUAL_HEIGHT - startY, 'solid'),
+        makePlatform('open_s1', 265, startY - 48, 95, VIRTUAL_HEIGHT - (startY - 48), deckKind),
+        makePlatform('open_s2', 415, startY - 96, 120, VIRTUAL_HEIGHT - (startY - 96), deckKind),
+        makePlatform('open_q', 458, startY - 196, 34, 34, 'mystery')
+      );
+      addCoinArc(coins, 'open_arc1', 180, 285, startY - 24, 42, 3);
+      addCoinArc(coins, 'open_arc2', 330, 445, startY - 72, 42, 3);
+      return { nextX: 535, nextY: startY - 96, startY };
+    }
+    case 2: {
+      // High Cliff Overlook descending onto wide bridge with pipe hurdle
+      const startY = 285;
+      platforms.push(
+        makePlatform('start_pad', 0, startY, 215, VIRTUAL_HEIGHT - startY, 'solid'),
+        makePlatform('open_mid', 280, 385, 250, VIRTUAL_HEIGHT - 385, deckKind)
+      );
+      pipes.push(makePipe('open_pipe', 425, 385, 52, 'decor', { colorScheme: 'emerald' }));
+      addCoinArc(coins, 'open_drop', 185, 315, 295, 36, 4);
+      addCoinArc(coins, 'open_p_arc', 405, 495, 330, 36, 3);
+      return { nextX: 530, nextY: 385, startY };
+    }
+    case 3: {
+      // Spring Launch Tower Opening
+      const startY = 425;
+      const hiY = 300;
+      platforms.push(
+        makePlatform('start_pad', 0, startY, 175, VIRTUAL_HEIGHT - startY, 'solid'),
+        makePlatform('open_spr', 175, startY + 4, 72, VIRTUAL_HEIGHT - startY, 'bounce', {
+          bounceForce: -810,
+        }),
+        makePlatform('open_hi', 315, hiY, 185, VIRTUAL_HEIGHT - hiY, deckKind),
+        makePlatform('open_q', 392, hiY - 100, 34, 34, 'mystery')
+      );
+      addCoinArc(coins, 'open_vault', 195, 345, hiY - 24, 52, 4);
+      return { nextX: 500, nextY: hiY, startY };
+    }
+    case 4: {
+      // Elevated Pipe Runway
+      const startY = 370;
+      platforms.push(
+        makePlatform('start_pad', 0, startY, 410, VIRTUAL_HEIGHT - startY, 'solid'),
+        makePlatform('open_q', 195, startY - 100, 34, 34, 'mystery')
+      );
+      pipes.push(makePipe('open_pipe', 295, startY, 54, 'decor', { colorScheme: 'emerald' }));
+      addCoinArc(coins, 'open_arc', 275, 365, startY - 56, 36, 3);
+      critters.push(makeCritter('open_cr', 175, startY, 120, 275, 52));
+      return { nextX: 410, nextY: startY, startY };
+    }
+    case 5: {
+      // Twin-Deck Split Start
+      const startY = 410;
+      platforms.push(
+        makePlatform('start_pad', 0, startY, 420, VIRTUAL_HEIGHT - startY, 'solid'),
+        makePlatform('open_step', 130, startY - 54, 72, 22, deckKind),
+        makePlatform('open_sky', 225, startY - 108, 170, 24, deckKind),
+        makePlatform('open_q', 295, startY - 204, 34, 34, 'mystery')
+      );
+      addCoinArc(coins, 'open_sky_c', 235, 375, startY - 108, 24, 3);
+      critters.push(makeCritter('open_cr', 250, startY, 155, 395, -56));
+      return { nextX: 420, nextY: startY, startY };
+    }
+    case 0:
+    default: {
+      // Classic Wide Mario Opening + Pipe Hurdle + Critter
+      const startY = GROUND_Y;
+      platforms.push(
+        makePlatform('start_pad', 0, startY, 440, VIRTUAL_HEIGHT - startY, 'solid'),
+        makePlatform('open_q', 160, startY - 102, 34, 34, 'mystery')
+      );
+      pipes.push(makePipe('open_pipe', 325, startY, 50, 'decor', { colorScheme: 'emerald' }));
+      addCoinArc(coins, 'open_arc', 305, 395, startY - 54, 38, 3);
+      critters.push(makeCritter('open_cr', 225, startY, 130, 305, 50));
+      return { nextX: 440, nextY: startY, startY };
     }
   }
 }
 
 export function generateStage(stageNumber: number): StageData {
-  const clamped = Math.max(1, Math.min(500, Math.floor(stageNumber)));
-  if (clamped <= 10) {
-    return buildTutorialStage(clamped);
-  }
+  const clamped = Math.max(1, Math.min(TOTAL_STAGES, Math.floor(stageNumber)));
+  const chapterNum = getChapterNumberForStage(clamped);
+  const stageInCh = getStageInChapter(clamped);
+  const chapter = getChapterConfig(chapterNum);
 
-  const biome = getBiomeForStage(clamped);
-  const seed = Math.imul(clamped, 2654435761) ^ 0x9e3779b9;
+  const seed = Math.imul(clamped, 2654435761) ^ (chapterNum * 0x517cc1b7);
   const rng = createRng(seed);
-  const difficulty = (clamped - 10) / 490; // 0..1
+  const difficulty = (stageInCh - 1) / (chapter.stageCount - 1); // 0..1 inside chapter
 
-  // Longer multi-section stages scaling steadily from 5 up to 8 chunks
-  const chunkCount =
-    clamped <= 50 ? 5 : clamped <= 150 ? 6 : clamped <= 320 ? 7 : 8;
+  // Big Mario-scale stage lengths (4 to 6 chunks + varied opening + pipe terraces + 2 setpieces)
+  const chunkCount = stageInCh === 1 ? 4 : stageInCh <= 4 ? 4 : stageInCh <= 7 ? 5 : 6;
   const platforms: Platform[] = [];
+  const pipes: WarpPipe[] = [];
   const hazards: Hazard[] = [];
+  const coins: Coin[] = [];
+  const critters: PatrolCritter[] = [];
   const gravityZones: GravityZone[] = [];
+  const windZones: WindZone[] = [];
   const fakeGoals: GoalDoor[] = [];
 
-  // Safe starting pad (>= 165px wide, zero hazards near spawn)
-  const startY = GROUND_Y;
-  const startPadW = 175;
-  platforms.push(makePlatform('start_pad', 0, startY, startPadW, VIRTUAL_HEIGHT - startY, 'solid'));
+  const openingStyle = (chapterNum * 2 + stageInCh) % 6;
+  const opening = buildOpeningArea(openingStyle, chapterNum, platforms, pipes, coins, critters);
+  const startY = opening.startY;
+  let cursorX = opening.nextX;
+  let cursorY = opening.nextY;
 
-  let cursorX = startPadW;
-  let cursorY = startY;
-  let lastType: ChunkType | null = null;
+  const pool = CHAPTER_CHUNKS[chapterNum] ?? CHAPTER_CHUNKS[1];
+  let lastType: ChapterChunkKind | null = null;
+
+  const archA = stageInCh;
+  const archB = ((stageInCh + chapterNum * 2 - 1) % 9) + 2;
+  const insertArchAAt = stageInCh === 1 ? 1 : 0;
+  const insertArchBAt = Math.max(2, chunkCount - 2);
+  const entryPipeAfterChunk = 1;
+  const checkpointAfterChunk = Math.floor(chunkCount / 2);
+  const exitPipeAfterChunk = Math.max(2, chunkCount - 1);
+
+  let entryPipeRef: WarpPipe | null = null;
+  let checkpoint: { x: number; y: number } | undefined;
 
   for (let i = 0; i < chunkCount; i++) {
-    const candidates = ALL_CHUNKS.filter((c) => c !== lastType);
-    const chosen = rng.pick(candidates);
-    lastType = chosen;
-
-    // Small reachable gap before each chunk, scaling slightly with stage
-    const entryGap = i === 0 ? 0 : rng.int(78, Math.round(108 + difficulty * 22));
-    cursorX += entryGap;
-    if (i > 0) {
-      cursorY = Math.max(270, Math.min(430, cursorY + rng.int(-45, 35)));
+    if (i === insertArchAAt && archA >= 2) {
+      const archGap = rng.int(56, 76);
+      addCoinArc(coins, `agapA_${i}`, cursorX + 4, cursorX + archGap - 4, cursorY, 44, 3);
+      const archRes = appendStageArchetypeSetpiece(
+        archA,
+        chapterNum,
+        cursorX + archGap,
+        cursorY,
+        difficulty,
+        rng,
+        platforms,
+        hazards,
+        coins,
+        critters,
+        gravityZones,
+        windZones
+      );
+      cursorX = archRes.nextX;
+      cursorY = archRes.nextY;
     }
 
-    const res = appendChunk(
+    if (i === insertArchBAt && i !== insertArchAAt) {
+      const archGap = rng.int(56, 78);
+      addCoinArc(coins, `agapB_${i}`, cursorX + 4, cursorX + archGap - 4, cursorY, 44, 3);
+      const archRes = appendStageArchetypeSetpiece(
+        archB,
+        chapterNum,
+        cursorX + archGap,
+        cursorY,
+        difficulty,
+        rng,
+        platforms,
+        hazards,
+        coins,
+        critters,
+        gravityZones,
+        windZones
+      );
+      cursorX = archRes.nextX;
+      cursorY = archRes.nextY;
+    }
+
+    const preferredIdx = (stageInCh + i * 2 + chapterNum) % pool.length;
+    const preferred = pool[preferredIdx];
+    const chosen: ChapterChunkKind =
+      preferred !== lastType ? preferred : rng.pick(pool.filter((c) => c !== lastType));
+    lastType = chosen;
+
+    const entryGap = rng.int(58, Math.round(78 + difficulty * 32));
+    addCoinArc(coins, `gap_${i}`, cursorX + 4, cursorX + entryGap - 4, cursorY, 48, 3);
+    cursorX += entryGap;
+    cursorY = Math.max(255, Math.min(425, cursorY + rng.int(-24, 24)));
+
+    const res = appendChapterChunk(
       chosen,
       i,
       cursorX,
       cursorY,
       difficulty,
+      chapterNum,
       rng,
       platforms,
       hazards,
-      gravityZones
+      coins,
+      critters,
+      gravityZones,
+      windZones
     );
     cursorX = res.nextX;
     cursorY = res.nextY;
+
+    if (i % 2 === 1 && chosen !== 'orbital_gravity_flip') {
+      platforms.push(
+        makePlatform(`myst_${i}`, cursorX - 66, res.nextY - 104, 34, 34, 'mystery')
+      );
+    }
+
+    // Place Secret Bonus Entry Pipe Terrace around early-mid stage
+    if (i === entryPipeAfterChunk) {
+      const pipeGap = 62;
+      const terraceW = 210;
+      const terraceY = Math.max(275, Math.min(415, cursorY));
+      const terraceX = cursorX + pipeGap;
+      addCoinArc(coins, 'ep_arc', cursorX + 4, terraceX - 4, Math.min(cursorY, terraceY), 46, 3);
+      platforms.push(
+        makePlatform('entry_pipe_pad', terraceX, terraceY, terraceW, VIRTUAL_HEIGHT - terraceY, 'solid')
+      );
+      entryPipeRef = makePipe('bonus_entry_pipe', terraceX + 76, terraceY, 58, 'entry', {
+        colorScheme: 'emerald',
+      });
+      pipes.push(entryPipeRef);
+      coins.push(makeCoin('ep_hint_coin', terraceX + 104, terraceY - 92, 0));
+      cursorX = terraceX + terraceW;
+      cursorY = terraceY;
+    }
+
+    // Place Midway Checkpoint Flag cleanly on a safe platform
+    if (i === checkpointAfterChunk) {
+      const cpGap = 58;
+      const cpW = 160;
+      const cpY = Math.max(265, Math.min(420, cursorY));
+      const cpX = cursorX + cpGap;
+      platforms.push(
+        makePlatform('checkpoint_pad', cpX, cpY, cpW, VIRTUAL_HEIGHT - cpY, chapterNum === 4 ? 'ice' : 'solid')
+      );
+      checkpoint = { x: cpX + 72, y: cpY };
+      cursorX = cpX + cpW;
+      cursorY = cpY;
+    }
+
+    // Place Bonus Pipe Exit Terrace past midpoint
+    if (i === exitPipeAfterChunk && entryPipeRef) {
+      const exGap = 60;
+      const exW = 215;
+      const exY = Math.max(275, Math.min(415, cursorY));
+      const exX = cursorX + exGap;
+      platforms.push(
+        makePlatform('exit_pipe_pad', exX, exY, exW, VIRTUAL_HEIGHT - exY, 'solid')
+      );
+      const exitPipe = makePipe('bonus_out_pipe', exX + 74, exY, 58, 'decor', {
+        colorScheme: 'gold',
+      });
+      pipes.push(exitPipe);
+      entryPipeRef.destX = exitPipe.x + (exitPipe.w - PLAYER_W) * 0.5;
+      entryPipeRef.destY = exitPipe.y - PLAYER_H;
+      cursorX = exX + exW;
+      cursorY = exY;
+    }
   }
 
-  // Final landing pad with Goal Door + falling front floor + guard hurdle/spikes at higher stages
-  const endGap = rng.int(75, Math.round(105 + difficulty * 20));
-  const endY = Math.max(260, Math.min(430, cursorY + rng.int(-40, 30)));
+  // Final landing pad tailored to the chapter's theme
+  const endGap = rng.int(58, Math.round(74 + difficulty * 30));
+  addCoinArc(coins, 'end_arc', cursorX + 4, cursorX + endGap - 4, cursorY, 48, 3);
+  const endY = Math.max(245, Math.min(425, cursorY + rng.int(-24, 22)));
   const endPadX = cursorX + endGap;
-  const endPadW = 280;
-  const hasFallingFloor = platforms.some(
-    (p) => p.kind === 'trapdoor' || p.kind === 'crumble'
-  );
-  const useEndTrap = !hasFallingFloor || (clamped >= 15 && rng.chance(0.45));
-  if (useEndTrap) {
-    const trapW = 75;
+  const endPadW = 305;
+
+  if (chapterNum === 1 && stageInCh >= 3) {
+    const trapW = 68;
     platforms.push(
       makePlatform('end_trap', endPadX, endY, trapW, VIRTUAL_HEIGHT - endY, 'trapdoor', {
         triggerOnStep: true,
-        fallDelay: Math.max(0.09, 0.15 - difficulty * 0.05),
+        fallDelay: Math.max(0.11, 0.22 - difficulty * 0.09),
       }),
-      makePlatform(
-        'end_pad',
-        endPadX + trapW,
+      makePlatform('end_pad', endPadX + trapW, endY, endPadW - trapW, VIRTUAL_HEIGHT - endY, 'solid')
+    );
+  } else if (chapterNum === 4) {
+    platforms.push(makePlatform('end_pad', endPadX, endY, endPadW, VIRTUAL_HEIGHT - endY, 'ice'));
+  } else {
+    platforms.push(makePlatform('end_pad', endPadX, endY, endPadW, VIRTUAL_HEIGHT - endY, 'solid'));
+  }
+
+  // Patrol critter on safe end pad in early stages, hazards on Stage 4+
+  if (stageInCh <= 3) {
+    critters.push(
+      makeCritter(
+        'end_critter',
+        endPadX + 125,
         endY,
-        endPadW - trapW,
-        VIRTUAL_HEIGHT - endY,
-        'solid'
+        endPadX + 76,
+        endPadX + endPadW - 104,
+        48 + difficulty * 28
       )
     );
   } else {
-    platforms.push(
-      makePlatform('end_pad', endPadX, endY, endPadW, VIRTUAL_HEIGHT - endY, 'solid')
-    );
+    if (chapterNum === 5) {
+      hazards.push(
+        makeHazard('end_geyser', endPadX + 118, endY - 125, 32, 125, 'geyser', {
+          dir: 'up',
+          cycleDuration: 2.6,
+          phase: 0.9,
+        })
+      );
+    } else if (chapterNum === 2) {
+      windZones.push({
+        id: 'end_breeze',
+        x: endPadX + 20,
+        y: endY - 165,
+        w: 145,
+        h: 175,
+        forceX: -220,
+        forceY: 0,
+        pulsing: true,
+      });
+    } else if (chapterNum !== 3) {
+      hazards.push(
+        makeHazard('end_guard', endPadX + 128, endY - 24, 38, 24, 'pop_spike', {
+          dir: 'up',
+          triggerDist: 75 + difficulty * 20,
+        })
+      );
+    }
   }
 
-  if (clamped >= 20) {
-    hazards.push(
-      makeHazard('end_guard', endPadX + 95, endY - 24, 42, 24, 'pop_spike', {
-        dir: 'up',
-        triggerDist: 75 + difficulty * 25,
-      })
-    );
-  }
-  if (clamped >= 120) {
-    platforms.push(
-      makePlatform('end_hurdle', endPadX + 145, endY - 42, 40, 42, 'solid')
-    );
-  }
+  // Runaway exit door starts gradually at Stage 4+, and NEVER overlaps end_guard / end_geyser!
+  const isRunaway =
+    (chapterNum === 1 || chapterNum === 5 || chapterNum === 6) &&
+    stageInCh >= 4 &&
+    rng.chance(0.32 + difficulty * 0.28);
 
-  // Prank door chance increases in later biomes, while remaining fair
-  const isRunaway = rng.chance(0.32 + difficulty * 0.25);
-  const doorX = endPadX + endPadW - 88;
+  const doorX = endPadX + endPadW - 76;
   const doorY = endY - DOOR_H;
+  const safeRunawayX = endPadX + 54;
   const goal = makeDoor(doorX, doorY, {
     isRunaway,
-    runawayTriggerDist: 105,
-    runawayTargetX: endPadX + (useEndTrap ? 82 : 16),
+    runawayTriggerDist: 98,
+    runawayTargetX: safeRunawayX,
     runawayTargetY: doorY,
   });
 
-  // Occasional decoy fake door earlier on a solid platform
-  if (rng.chance(0.35) && platforms.length > 4) {
-    const decoyPlat = platforms[Math.floor(platforms.length * 0.55)];
+  // Occasional decoy exit door in Chapters 5 & 6 (Stage 4+)
+  if ((chapterNum === 5 || chapterNum === 6) && stageInCh >= 4 && rng.chance(0.45) && platforms.length > 4) {
+    const decoyPlat = platforms[Math.floor(platforms.length * 0.65)];
     if (decoyPlat.kind === 'solid' && decoyPlat.w >= 110) {
       fakeGoals.push(
         makeDoor(decoyPlat.x + decoyPlat.w * 0.5 - DOOR_W * 0.5, decoyPlat.y - DOOR_H, {
           isFake: true,
           isRunaway: true,
           runawayTriggerDist: 80,
-          runawayTargetX: Math.max(20, decoyPlat.x - 160),
+          runawayTargetX: Math.max(20, decoyPlat.x - 150),
           runawayTargetY: decoyPlat.y - DOOR_H,
         })
       );
     }
   }
 
+  const bonusRoom = generateBonusRoom(chapterNum, stageInCh);
   const worldWidth = Math.max(VIEW_WIDTH, endPadX + endPadW + 40);
-  const title = PRANK_TITLES[(clamped - 11) % PRANK_TITLES.length];
-  const subtitle = `${biome.name} · Sector ${((clamped - 1) % 100) + 1}`;
+  const titleList = CHAPTER_STAGE_TITLES[chapterNum] ?? CHAPTER_STAGE_TITLES[1];
+  const title = titleList[(stageInCh - 1) % titleList.length];
+  const subtitle = `Ch ${chapterNum} · ${chapter.name} · Stage ${stageInCh}/${chapter.stageCount}`;
 
   return {
     stageNumber: clamped,
+    chapterNumber: chapterNum,
+    stageInChapter: stageInCh,
     title,
     subtitle,
-    biome,
+    biome: chapter,
     worldWidth,
     worldHeight: VIRTUAL_HEIGHT,
     spawn: { x: 56, y: startY - PLAYER_H },
+    checkpoint,
     platforms,
+    pipes,
     hazards,
+    coins,
+    critters,
     gravityZones,
+    windZones,
     goal,
     fakeGoals,
+    bonusRoom,
     hasTrapPrank: true,
   };
 }
@@ -1471,7 +1877,6 @@ export function validateStageReachability(stage: StageData): {
     return { valid: false, reason: 'Spawn is not resting on a solid floor' };
   }
 
-  // Ensure no active hazard overlaps spawn
   for (const h of stage.hazards) {
     const overlapX = stage.spawn.x < h.x + h.w && stage.spawn.x + PLAYER_W > h.x;
     const overlapY = stage.spawn.y < h.y + h.h && stage.spawn.y + PLAYER_H > h.y;
@@ -1480,7 +1885,6 @@ export function validateStageReachability(stage: StageData): {
     }
   }
 
-  // Verify no NaN coordinates and goal rests inside world bounds
   if (
     Number.isNaN(stage.goal.x) ||
     Number.isNaN(stage.goal.y) ||
@@ -1490,19 +1894,46 @@ export function validateStageReachability(stage: StageData): {
     return { valid: false, reason: 'Goal out of world bounds' };
   }
 
-  // Check horizontal progression spans across solid/usable platforms
+  // Ensure runaway door never lands on top of a hazard
+  if (stage.goal.isRunaway && stage.goal.runawayTargetX !== undefined) {
+    const rx = stage.goal.runawayTargetX;
+    const ry = stage.goal.runawayTargetY ?? stage.goal.y;
+    for (const h of stage.hazards) {
+      const overlapsTarget =
+        rx + 6 < h.x + h.w &&
+        rx + stage.goal.w - 6 > h.x &&
+        ry + 6 < h.y + h.h &&
+        ry + stage.goal.h > h.y;
+      if (overlapsTarget) {
+        return { valid: false, reason: `Runaway door target overlaps hazard ${h.id}` };
+      }
+    }
+  }
+
   const usable = [...stage.platforms]
-    .filter((p) => p.kind !== 'fake_floor')
+    .filter((p) => p.kind !== 'fake_floor' && p.kind !== 'mystery')
     .sort((a, b) => a.x - b.x);
   let maxReachX = usable[0].x + usable[0].w;
   for (let i = 1; i < usable.length; i++) {
     const p = usable[i];
     const extraSpan = p.moveAxis === 'x' && p.moveRange ? p.moveRange : 0;
     const gap = p.x - extraSpan - maxReachX;
-    if (gap > 155) {
+    const assisted =
+      stage.windZones.some((w) => w.forceX > 150 && w.x <= maxReachX + 20 && w.x + w.w >= p.x - 20) ||
+      usable.some((u) => u.kind === 'bounce' && u.x + u.w >= maxReachX - 90 && u.x <= p.x);
+    const maxAllowedGap = assisted ? 235 : 155;
+    if (gap > maxAllowedGap) {
       return { valid: false, reason: `Unreachable horizontal gap ${gap}px at ${p.id}` };
     }
     maxReachX = Math.max(maxReachX, p.x + p.w + extraSpan);
+  }
+
+  const entryPipe = stage.pipes.find((p) => p.kind === 'entry');
+  if (!entryPipe || entryPipe.destX === undefined || entryPipe.destY === undefined) {
+    return { valid: false, reason: 'Stage missing entry warp pipe destination' };
+  }
+  if (!stage.bonusRoom || stage.bonusRoom.coins.length < 10) {
+    return { valid: false, reason: 'Stage missing rich bonus room' };
   }
 
   return { valid: true };
