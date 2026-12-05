@@ -1,4 +1,4 @@
-import { Platform, WindZone } from './types';
+import { Platform, PowerUpItem, WarpPipe, WindZone } from './types';
 
 export interface MovingStepResult {
   prevX: number;
@@ -238,4 +238,125 @@ export function resolveCritterInteraction(params: {
     }
   }
   return 'hurt';
+}
+
+export type ShellAction = 'none' | 'tuck' | 'kick' | 'hurt';
+
+export function resolveShellHitAction(
+  critterKind: 'walker' | 'shell' | undefined,
+  shellState: 'walk' | 'tucked' | 'sliding' | undefined,
+  hit: CritterHitResult
+): ShellAction {
+  if (hit === 'none') return 'none';
+  if (critterKind !== 'shell') {
+    return hit === 'stomp' ? 'tuck' : 'hurt';
+  }
+  const state = shellState ?? 'walk';
+  if (state === 'tucked') {
+    return 'kick';
+  }
+  if (state === 'walk') {
+    return hit === 'stomp' ? 'tuck' : 'hurt';
+  }
+  // sliding shell
+  return hit === 'stomp' ? 'tuck' : 'hurt';
+}
+
+export function stepPowerUpItem(
+  item: PowerUpItem,
+  platforms: readonly Platform[],
+  pipes: readonly WarpPipe[],
+  worldWidth: number,
+  dt: number
+): void {
+  if (!item.active) return;
+
+  if (item.emergeTargetY !== undefined) {
+    item.y -= 52 * dt;
+    if (item.y <= item.emergeTargetY) {
+      item.y = item.emergeTargetY;
+      item.emergeTargetY = undefined;
+      item.vy = 0;
+    }
+    return;
+  }
+
+  // Gravity
+  item.vy = Math.min(720, item.vy + 1100 * dt);
+
+  // Horizontal movement & wall/pipe bounce
+  item.x += item.vx * dt;
+  if (item.x < 4) {
+    item.x = 4;
+    item.vx = Math.abs(item.vx);
+  } else if (item.x + item.w > worldWidth - 4) {
+    item.x = worldWidth - 4 - item.w;
+    item.vx = -Math.abs(item.vx);
+  }
+
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (p.fallen || p.kind === 'fake_floor' || p.kind === 'quicksand') continue;
+    const overlap =
+      item.x < p.x + p.w &&
+      item.x + item.w > p.x &&
+      item.y + 3 < p.y + p.h &&
+      item.y + item.h - 4 > p.y;
+    if (overlap) {
+      if (item.vx > 0) {
+        item.x = p.x - item.w;
+        item.vx = -Math.abs(item.vx);
+      } else {
+        item.x = p.x + p.w;
+        item.vx = Math.abs(item.vx);
+      }
+    }
+  }
+
+  for (let i = 0; i < pipes.length; i++) {
+    const pipe = pipes[i];
+    const overlap =
+      item.x < pipe.x + pipe.w &&
+      item.x + item.w > pipe.x &&
+      item.y + 3 < pipe.y + pipe.h &&
+      item.y + item.h - 4 > pipe.y;
+    if (overlap) {
+      if (item.vx > 0) {
+        item.x = pipe.x - item.w;
+        item.vx = -Math.abs(item.vx);
+      } else {
+        item.x = pipe.x + pipe.w;
+        item.vx = Math.abs(item.vx);
+      }
+    }
+  }
+
+  // Vertical landing
+  const prevBottom = item.y + item.h;
+  item.y += item.vy * dt;
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (p.fallen || p.kind === 'fake_floor' || p.kind === 'quicksand') continue;
+    if (item.x + item.w > p.x + 2 && item.x < p.x + p.w - 2) {
+      if (item.vy >= 0 && prevBottom <= p.y + 8 && item.y + item.h >= p.y) {
+        item.y = p.y - item.h;
+        item.vy = 0;
+        break;
+      }
+    }
+  }
+  for (let i = 0; i < pipes.length; i++) {
+    const pipe = pipes[i];
+    if (item.x + item.w > pipe.x + 2 && item.x < pipe.x + pipe.w - 2) {
+      if (item.vy >= 0 && prevBottom <= pipe.y + 8 && item.y + item.h >= pipe.y) {
+        item.y = pipe.y - item.h;
+        item.vy = 0;
+        break;
+      }
+    }
+  }
+
+  if (item.y > 620) {
+    item.active = false;
+  }
 }

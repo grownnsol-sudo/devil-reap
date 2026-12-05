@@ -5,11 +5,13 @@ import {
   ChapterConfig,
   ChapterId,
   Coin,
+  FloatingPopup,
   GoalDoor,
   GravityZone,
   Hazard,
   PatrolCritter,
   Platform,
+  PowerUpItem,
   StageData,
   WarpPipe,
   WindZone,
@@ -19,6 +21,8 @@ export interface RenderOptions {
   inBonusRoom?: boolean;
   checkpointReached?: boolean;
   onEntryPipe?: boolean;
+  powerUps?: PowerUpItem[];
+  popups?: FloatingPopup[];
 }
 
 export interface PlayerRenderState {
@@ -38,6 +42,8 @@ export interface PlayerRenderState {
   dead: boolean;
   deathAngle: number;
   scarfNodes: Array<{ x: number; y: number }>;
+  isSuper?: boolean;
+  invulnBlinking?: boolean;
 }
 
 export interface Particle {
@@ -441,20 +447,44 @@ export class GameRenderer {
     if (!pctx) return null;
 
     if (chapter.id === 'city_rain' || chapter.id === 'orbital_space') {
-      pctx.strokeStyle = 'rgba(2, 6, 23, 0.22)';
-      pctx.lineWidth = 1.25;
-      pctx.strokeRect(0.5, 0.5, 95, 95);
-      pctx.strokeRect(48.5, 0.5, 47, 47);
-      pctx.strokeRect(0.5, 48.5, 47, 47);
-      pctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-      pctx.beginPath();
-      pctx.moveTo(0, 96);
-      pctx.lineTo(96, 0);
-      pctx.stroke();
-      pctx.fillStyle = chapter.accentColor;
-      pctx.globalAlpha = 0.22;
-      pctx.fillRect(19, 10, 10, 3);
-      pctx.fillRect(67, 58, 10, 3);
+      // Sleek modern glass & steel curtain-wall building facade pattern
+      const isCity = chapter.id === 'city_rain';
+      pctx.fillStyle = isCity ? 'rgba(15, 23, 42, 0.34)' : 'rgba(15, 23, 42, 0.28)';
+      pctx.fillRect(0, 0, 96, 96);
+
+      // Horizontal structural floor slabs
+      pctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
+      pctx.fillRect(0, 0, 96, 3);
+      pctx.fillRect(0, 48, 96, 3);
+
+      // Glass curtain-wall window bays
+      for (let row = 0; row < 2; row++) {
+        const wy = row * 48 + 7;
+        for (let col = 0; col < 3; col++) {
+          const wx = col * 30 + 6;
+          pctx.fillStyle = isCity ? 'rgba(56, 189, 248, 0.18)' : 'rgba(129, 140, 248, 0.2)';
+          pctx.fillRect(wx, wy, 22, 34);
+          // Specular glass diagonal glint
+          pctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+          pctx.beginPath();
+          pctx.moveTo(wx, wy + 20);
+          pctx.lineTo(wx + 12, wy);
+          pctx.lineTo(wx + 18, wy);
+          pctx.lineTo(wx, wy + 28);
+          pctx.closePath();
+          pctx.fill();
+          // Warm interior office light accents in select panes
+          if ((row + col) % 2 === 0) {
+            pctx.fillStyle = isCity ? 'rgba(253, 224, 145, 0.34)' : 'rgba(199, 210, 254, 0.3)';
+            pctx.fillRect(wx + 4, wy + 18, 14, 12);
+          }
+        }
+      }
+      // Vertical steel mullions
+      pctx.fillStyle = 'rgba(2, 6, 23, 0.35)';
+      pctx.fillRect(0, 0, 3, 96);
+      pctx.fillRect(32, 0, 3, 96);
+      pctx.fillRect(64, 0, 3, 96);
     } else if (chapter.id === 'alpine_wind') {
       // Natural stratified mountain stone & soil pattern
       pctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
@@ -852,41 +882,77 @@ export class GameRenderer {
   ): void {
     let x = 0;
     while (x < SKYLINE_TILE_W) {
-      const w = rng.int(64, 128);
-      const h = collectProps ? rng.int(120, 250) : rng.int(170, 345);
+      const w = rng.int(72, 134);
+      const h = collectProps ? rng.int(135, 270) : rng.int(185, 355);
       const topY = VIRTUAL_HEIGHT - h;
-      const sideW = Math.round(w * 0.14);
-      const hasSpire = rng.chance(0.32);
-      const hasWaterTank = collectProps && rng.chance(0.28);
-      const hasBeacon = rng.chance(0.4);
+      const sideW = Math.round(w * 0.22);
+      const skewY = Math.round(sideW * 0.52);
+      const hasSetback = rng.chance(0.58);
+      const hasSpire = rng.chance(0.38);
+      const hasEcoRoof = collectProps && rng.chance(0.55);
+      const hasBeacon = rng.chance(0.45);
 
-      // Building body
+      // Main 3D tower front facade
       tctx.fillStyle = baseColor;
       tctx.fillRect(x, topY, w, h);
 
-      // 2.5D shaded side wall
-      tctx.fillStyle = 'rgba(2, 6, 23, 0.32)';
-      tctx.fillRect(x + w - sideW, topY, sideW, h);
+      // 3D Isometric/Oblique Side Wall (receding up-right)
+      tctx.fillStyle = 'rgba(2, 6, 23, 0.42)';
+      tctx.beginPath();
+      tctx.moveTo(x + w, topY);
+      tctx.lineTo(x + w + sideW, topY - skewY);
+      tctx.lineTo(x + w + sideW, VIRTUAL_HEIGHT);
+      tctx.lineTo(x + w, VIRTUAL_HEIGHT);
+      tctx.closePath();
+      tctx.fill();
 
-      // Roof cornice
-      tctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-      tctx.fillRect(x, topY, w, 3);
+      // 3D Angled Rooftop Plane
+      tctx.fillStyle = hasEcoRoof ? 'rgba(22, 163, 74, 0.72)' : 'rgba(255, 255, 255, 0.14)';
+      tctx.beginPath();
+      tctx.moveTo(x, topY);
+      tctx.lineTo(x + sideW, topY - skewY);
+      tctx.lineTo(x + w + sideW, topY - skewY);
+      tctx.lineTo(x + w, topY);
+      tctx.closePath();
+      tctx.fill();
+
+      // Roof cornice & parapet trim
+      tctx.fillStyle = hasEcoRoof ? 'rgba(74, 222, 128, 0.7)' : 'rgba(148, 163, 184, 0.28)';
+      tctx.fillRect(x, topY, w, 4);
+
+      // Stepped modern penthouse tier
+      if (hasSetback && w >= 82) {
+        const phW = Math.round(w * 0.62);
+        const phH = rng.int(24, 46);
+        const phX = x + Math.round((w - phW) * 0.4);
+        const phY = topY - phH;
+        const phSide = Math.round(sideW * 0.7);
+        const phSkew = Math.round(phSide * 0.52);
+
+        tctx.fillStyle = baseColor;
+        tctx.fillRect(phX, phY, phW, phH);
+        tctx.fillStyle = 'rgba(2, 6, 23, 0.42)';
+        tctx.beginPath();
+        tctx.moveTo(phX + phW, phY);
+        tctx.lineTo(phX + phW + phSide, phY - phSkew);
+        tctx.lineTo(phX + phW + phSide, topY - phSkew);
+        tctx.lineTo(phX + phW, topY);
+        tctx.closePath();
+        tctx.fill();
+
+        tctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+        tctx.fillRect(phX + 6, phY + 7, phW - 12, Math.max(6, phH - 14));
+      }
 
       if (hasSpire) {
-        tctx.fillStyle = baseColor;
-        tctx.fillRect(x + w * 0.5 - 1.5, topY - 28, 3, 28);
-      }
-      if (hasWaterTank) {
-        tctx.fillStyle = baseColor;
-        tctx.fillRect(x + 14, topY - 18, 16, 12);
-        tctx.fillRect(x + 16, topY - 6, 3, 6);
-        tctx.fillRect(x + 25, topY - 6, 3, 6);
+        tctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+        tctx.fillRect(x + w * 0.5 - 1.5, topY - 34, 3, 34);
       }
 
       if (collectProps && hasSpire && hasBeacon) {
         this.roofProps.push({
           x: x + w * 0.5,
-          topY: topY - 28,
+          topY: topY - 34,
           w,
           phase: rng.range(0, Math.PI * 2),
           hasBeacon: true,
@@ -894,21 +960,36 @@ export class GameRenderer {
         });
       }
 
-      // Crisp architectural windows
-      const cols = Math.max(2, Math.floor((w - sideW - 14) / 14));
-      const rows = Math.max(3, Math.floor((h - 24) / 17));
-      tctx.fillStyle = litColor;
-      tctx.globalAlpha = windowAlpha;
+      // Modern curtain-wall glass bands & glowing sky-penthouse strips
+      const cols = Math.max(2, Math.floor((w - 14) / 16));
+      const rows = Math.max(4, Math.floor((h - 24) / 18));
       for (let r = 0; r < rows; r++) {
-        const wy = topY + 12 + r * 17;
+        const wy = topY + 12 + r * 18;
+        // Subtle horizontal glass curtain strip
+        tctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+        tctx.fillRect(x + 5, wy, w - 10, 10);
+
+        tctx.fillStyle = litColor;
+        tctx.globalAlpha = windowAlpha;
         for (let c = 0; c < cols; c++) {
-          if (rng.chance(0.38)) {
-            tctx.fillRect(x + 8 + c * 14, wy, 6, 9);
+          if (rng.chance(0.42)) {
+            tctx.fillRect(x + 7 + c * 16, wy + 1, 10, 8);
           }
         }
+        tctx.globalAlpha = 1;
       }
-      tctx.globalAlpha = 1;
-      x += w + rng.int(6, 22);
+
+      // Diagonal glass facade reflection stripe
+      tctx.fillStyle = 'rgba(186, 230, 253, 0.06)';
+      tctx.beginPath();
+      tctx.moveTo(x + 6, topY + 14);
+      tctx.lineTo(x + w * 0.45, topY + 14);
+      tctx.lineTo(x + w * 0.18, topY + Math.min(h - 10, 140));
+      tctx.lineTo(x + 6, topY + Math.min(h - 10, 140));
+      tctx.closePath();
+      tctx.fill();
+
+      x += w + rng.int(10, 24);
     }
   }
 
@@ -974,8 +1055,19 @@ export class GameRenderer {
         this.drawCritter(ctx, c, stage, timeSec);
       }
 
+      if (options.powerUps) {
+        for (let i = 0; i < options.powerUps.length; i++) {
+          const item = options.powerUps[i];
+          if (!item.active || item.x + item.w < camLeft || item.x > camRight) continue;
+          this.drawPowerUp(ctx, item, timeSec);
+        }
+      }
+
       this.drawPlayer(ctx, player, '#fbbf24', timeSec);
       this.drawParticles(ctx, particles);
+      if (options.popups) {
+        this.drawPopups(ctx, options.popups);
+      }
 
       ctx.restore();
       ctx.restore();
@@ -1010,12 +1102,28 @@ export class GameRenderer {
       this.drawGravityZone(ctx, gz, timeSec);
     }
 
-    // Platforms
+    // 3D Modern Buildings / Platforms + collect grass spans for batched waving blades
+    const grassSpans: Array<{ x: number; y: number; w: number }> = [];
     for (let i = 0; i < stage.platforms.length; i++) {
       const plat = stage.platforms[i];
       if (plat.fallen && plat.y > VIRTUAL_HEIGHT + 160) continue;
-      if (plat.x + plat.w + 20 < camLeft || plat.x - 20 > camRight) continue;
+      if (plat.x + plat.w + 26 < camLeft || plat.x - 20 > camRight) continue;
       this.drawPlatform25D(ctx, plat, stage, timeSec, trapRadarActive, groundSkirtBottom);
+      if (
+        !plat.fallen &&
+        (plat.kind === 'solid' || plat.kind === 'trapdoor' || plat.kind === 'crumble' || plat.kind === 'moving')
+      ) {
+        grassSpans.push({
+          x: plat.x,
+          y: plat.y + (plat.bumpOffset ?? 0),
+          w: plat.w,
+        });
+      }
+    }
+
+    // Lush animated waving rooftop grass blades across visible buildings (batched 2-pass draw!)
+    if (grassSpans.length > 0) {
+      this.drawWavingGrassField(ctx, grassSpans, stage, timeSec, qualityScale);
     }
 
     // Mario-style Warp Pipes
@@ -1044,7 +1152,16 @@ export class GameRenderer {
       this.drawCoin(ctx, coin, timeSec);
     }
 
-    // Mario-style Patrol Critters
+    // Power-Up Mushrooms
+    if (options.powerUps) {
+      for (let i = 0; i < options.powerUps.length; i++) {
+        const item = options.powerUps[i];
+        if (!item.active || item.x + item.w < camLeft || item.x > camRight) continue;
+        this.drawPowerUp(ctx, item, timeSec);
+      }
+    }
+
+    // Mario-style Patrol Critters & Shell Troopers
     for (let i = 0; i < stage.critters.length; i++) {
       const c = stage.critters[i];
       if (c.squashed && c.squashTimer <= 0) continue;
@@ -1060,9 +1177,12 @@ export class GameRenderer {
     }
     this.drawGoalDoor(ctx, stage.goal, stage, timeSec);
 
-    // Player & particles
+    // Player & particles & floating score popups
     this.drawPlayer(ctx, player, stage.biome.accentColor, timeSec);
     this.drawParticles(ctx, particles);
+    if (options.popups) {
+      this.drawPopups(ctx, options.popups);
+    }
 
     // Molten magma pool glow along bottom of open chasms in Chapter 5
     if (stage.biome.id === 'volcano_lava') {
@@ -1170,8 +1290,24 @@ export class GameRenderer {
     timeSec: number,
     groundSkirtBottom: number
   ): void {
-    if (p.kind === 'mystery' || p.kind === 'bounce') {
-      this.drawPlatform25D(ctx, p, { biome: { platformTop: '#fbbf24', platformFront: '#312e81', platformSide: '#1e1b4b' } } as StageData, timeSec, false, groundSkirtBottom);
+    if (p.kind === 'mystery' || p.kind === 'bounce' || p.kind === 'brick') {
+      this.drawPlatform25D(
+        ctx,
+        p,
+        {
+          chapterNumber: 1,
+          biome: {
+            id: 'city_rain',
+            platformTop: '#fbbf24',
+            platformFront: '#312e81',
+            platformSide: '#1e1b4b',
+            accentColor: '#fbbf24',
+          },
+        } as StageData,
+        timeSec,
+        false,
+        groundSkirtBottom
+      );
       return;
     }
 
@@ -1658,6 +1794,112 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private getGrassPalette(chapterId: ChapterId): {
+    roofDeck: string;
+    roofLip: string;
+    bladeDark: string;
+    bladeBright: string;
+  } {
+    switch (chapterId) {
+      case 'desert_sands':
+        return {
+          roofDeck: '#a16207',
+          roofLip: '#ca8a04',
+          bladeDark: '#854d0e',
+          bladeBright: '#facc15',
+        };
+      case 'glacier_ice':
+        return {
+          roofDeck: '#0f766e',
+          roofLip: '#14b8a6',
+          bladeDark: '#115e59',
+          bladeBright: '#5eead4',
+        };
+      case 'volcano_lava':
+        return {
+          roofDeck: '#3f3f46',
+          roofLip: '#52525b',
+          bladeDark: '#27272a',
+          bladeBright: '#fb923c',
+        };
+      case 'orbital_space':
+        return {
+          roofDeck: '#047857',
+          roofLip: '#10b981',
+          bladeDark: '#065f46',
+          bladeBright: '#6ee7b7',
+        };
+      case 'alpine_wind':
+        return {
+          roofDeck: '#15803d',
+          roofLip: '#22c55e',
+          bladeDark: '#166534',
+          bladeBright: '#86efac',
+        };
+      case 'city_rain':
+      default:
+        return {
+          roofDeck: '#15803d',
+          roofLip: '#22c55e',
+          bladeDark: '#166534',
+          bladeBright: '#4ade80',
+        };
+    }
+  }
+
+  private drawWavingGrassField(
+    ctx: CanvasRenderingContext2D,
+    spans: ReadonlyArray<{ x: number; y: number; w: number }>,
+    stage: StageData,
+    timeSec: number,
+    qualityScale: number
+  ): void {
+    const pal = this.getGrassPalette(stage.biome.id);
+    const pitch = qualityScale < 0.8 ? 9 : 6.5;
+    const isWindy = stage.biome.id === 'alpine_wind' || stage.biome.id === 'desert_sands';
+    const windSpeed = isWindy ? 5.2 : 3.4;
+    const swayAmp = isWindy ? 5.2 : 3.4;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    // Back darker grass layer across the 3D rooftop terrace depth
+    ctx.strokeStyle = pal.bladeDark;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    for (let s = 0; s < spans.length; s++) {
+      const sp = spans[s];
+      const baseY = sp.y - 3;
+      for (let gx = sp.x + 8; gx < sp.x + sp.w + 6; gx += pitch * 1.35) {
+        const wave = Math.sin(timeSec * windSpeed + gx * 0.085) * swayAmp;
+        const h = 7 + ((Math.floor(gx * 0.37) % 3) * 1.6);
+        ctx.moveTo(gx, baseY);
+        ctx.lineTo(gx + wave, baseY - h);
+      }
+    }
+    ctx.stroke();
+
+    // Front bright sunlit grass blades along the front parapet lip
+    ctx.strokeStyle = pal.bladeBright;
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    for (let s = 0; s < spans.length; s++) {
+      const sp = spans[s];
+      const baseY = sp.y + 1;
+      for (let gx = sp.x + 3; gx < sp.x + sp.w - 3; gx += pitch) {
+        const wave =
+          Math.sin(timeSec * windSpeed + gx * 0.092) * swayAmp +
+          Math.sin(timeSec * 2.1 + gx * 0.03) * 1.2;
+        const h = 6.5 + ((Math.floor(gx * 0.53) % 4) * 1.45);
+        ctx.moveTo(gx, baseY);
+        ctx.lineTo(gx + wave, baseY - h);
+      }
+    }
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   private drawPlatform25D(
     ctx: CanvasRenderingContext2D,
     p: Platform,
@@ -1667,26 +1909,50 @@ export class GameRenderer {
     groundSkirtBottom: number
   ): void {
     const chapter = stage.biome;
-    const depth = 7;
     const jitterX = p.triggered && !p.fallen ? (Math.random() - 0.5) * 6 : 0;
     const x = p.x + jitterX;
     const y = p.y + (p.bumpOffset ?? 0);
-    const isGroundSkirt = p.kind !== 'fake_floor' && p.kind !== 'quicksand' && p.kind !== 'mystery' && p.origY + p.h >= VIRTUAL_HEIGHT - 2;
+    const isGroundSkirt =
+      p.kind !== 'fake_floor' &&
+      p.kind !== 'quicksand' &&
+      p.kind !== 'mystery' &&
+      p.kind !== 'brick' &&
+      p.origY + p.h >= VIRTUAL_HEIGHT - 2;
     const drawH = isGroundSkirt ? Math.max(p.h, groundSkirtBottom - p.origY) : p.h;
 
     ctx.save();
 
-    // Mario-style ? Mystery Block
+    // Mario-style 3D ? Mystery Block
     if (p.kind === 'mystery') {
+      const d3 = 6;
       if (!p.used && this.warmGlowSprite) {
         ctx.drawImage(this.warmGlowSprite, x + p.w * 0.5 - 32, y + p.h * 0.5 - 32, 64, 64);
       }
+      // 3D top deck
+      ctx.fillStyle = p.used ? '#64748b' : '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + d3, y - d3);
+      ctx.lineTo(x + p.w + d3, y - d3);
+      ctx.lineTo(x + p.w, y);
+      ctx.closePath();
+      ctx.fill();
+      // 3D shaded right wall
+      ctx.fillStyle = p.used ? '#334155' : '#b45309';
+      ctx.beginPath();
+      ctx.moveTo(x + p.w, y);
+      ctx.lineTo(x + p.w + d3, y - d3);
+      ctx.lineTo(x + p.w + d3, y + p.h - d3);
+      ctx.lineTo(x + p.w, y + p.h);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.fillStyle = p.used ? '#475569' : '#d97706';
       ctx.fillRect(x, y, p.w, p.h);
       ctx.fillStyle = p.used ? '#64748b' : '#fbbf24';
       ctx.fillRect(x + 2, y + 2, p.w - 4, p.h - 6);
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.75;
       ctx.strokeRect(x, y, p.w, p.h);
       // Corner rivets
       ctx.fillStyle = p.used ? '#334155' : '#92400e';
@@ -1695,12 +1961,52 @@ export class GameRenderer {
       ctx.fillRect(x + 4, y + p.h - 7, 3, 3);
       ctx.fillRect(x + p.w - 7, y + p.h - 7, 3, 3);
       if (!p.used) {
-        ctx.fillStyle = '#fffbeb';
+        ctx.fillStyle = p.mysteryReward === 'mushroom' ? '#ecfdf5' : '#fffbeb';
         ctx.font = '800 18px Outfit, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('?', x + p.w * 0.5, y + p.h * 0.5 + 1);
       }
+      ctx.restore();
+      return;
+    }
+
+    // Mario-style 3D Destructible Brick Block
+    if (p.kind === 'brick') {
+      const d3 = 6;
+      // 3D top face
+      ctx.fillStyle = '#fdba74';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + d3, y - d3);
+      ctx.lineTo(x + p.w + d3, y - d3);
+      ctx.lineTo(x + p.w, y);
+      ctx.closePath();
+      ctx.fill();
+      // 3D right wall
+      ctx.fillStyle = '#7c2d12';
+      ctx.beginPath();
+      ctx.moveTo(x + p.w, y);
+      ctx.lineTo(x + p.w + d3, y - d3);
+      ctx.lineTo(x + p.w + d3, y + p.h - d3);
+      ctx.lineTo(x + p.w, y + p.h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#c2410c';
+      ctx.fillRect(x, y, p.w, p.h);
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(x + 2, y + 2, p.w - 4, p.h - 4);
+      // Classic brick mortar seams
+      ctx.fillStyle = '#431407';
+      const midY = y + Math.round(p.h * 0.5);
+      ctx.fillRect(x, midY - 1, p.w, 2);
+      ctx.fillRect(x + Math.round(p.w * 0.5) - 1, y, 2, Math.round(p.h * 0.5));
+      ctx.fillRect(x + Math.round(p.w * 0.25) - 1, midY, 2, Math.round(p.h * 0.5));
+      ctx.fillRect(x + Math.round(p.w * 0.75) - 1, midY, 2, Math.round(p.h * 0.5));
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(x, y, p.w, p.h);
       ctx.restore();
       return;
     }
@@ -1730,20 +2036,37 @@ export class GameRenderer {
       ctx.globalAlpha = trapRadar ? 0.65 : 0.94;
     }
 
-    // 2.5D Right/Bottom extrusion shadow (only on non-ground-skirt ledges or rightmost edges)
-    if (!isGroundSkirt) {
-      ctx.fillStyle = chapter.platformSide;
-      ctx.beginPath();
-      ctx.moveTo(x + p.w, y);
-      ctx.lineTo(x + p.w + depth, y + depth);
-      ctx.lineTo(x + p.w + depth, y + drawH + depth);
-      ctx.lineTo(x + depth, y + drawH + depth);
-      ctx.lineTo(x, y + drawH);
-      ctx.closePath();
-      ctx.fill();
+    const dx3D = isGroundSkirt ? 14 : 10;
+    const dy3D = isGroundSkirt ? 10 : 7;
+    const hasGrassRoof =
+      p.kind === 'solid' || p.kind === 'trapdoor' || p.kind === 'crumble' || p.kind === 'moving';
+    const grassPal = this.getGrassPalette(chapter.id);
+
+    // 3D Shaded Right Architectural Wall (receding back & up-right in true 3D oblique perspective)
+    ctx.fillStyle = chapter.platformSide;
+    ctx.beginPath();
+    ctx.moveTo(x + p.w, y);
+    ctx.lineTo(x + p.w + dx3D, y - dy3D);
+    ctx.lineTo(x + p.w + dx3D, y + drawH - dy3D);
+    ctx.lineTo(x + p.w, y + drawH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle glass strip on 3D side wall for tall modern buildings
+    if (drawH > 72 && p.kind !== 'ice' && p.kind !== 'bounce') {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      for (let sy = y + 20; sy < Math.min(y + drawH - 20, VIRTUAL_HEIGHT); sy += 42) {
+        ctx.beginPath();
+        ctx.moveTo(x + p.w + 3, sy);
+        ctx.lineTo(x + p.w + dx3D - 3, sy - dy3D * 0.72);
+        ctx.lineTo(x + p.w + dx3D - 3, sy + 18 - dy3D * 0.72);
+        ctx.lineTo(x + p.w + 3, sy + 18);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
-    // Front face fill
+    // Front Building Facade
     if (p.kind === 'ice') {
       ctx.fillStyle = '#0ea5e9';
       ctx.fillRect(x, y, p.w, drawH);
@@ -1755,37 +2078,95 @@ export class GameRenderer {
       ctx.fillStyle = '#475569';
       ctx.fillRect(x, y, p.w, Math.min(drawH * 0.55, 36));
     } else {
-      ctx.fillStyle = chapter.platformFront;
+      // Sleek modern steel & architectural facade base
+      ctx.fillStyle = chapter.id === 'city_rain' ? '#334155' : chapter.platformFront;
       ctx.fillRect(x, y, p.w, drawH);
+
       if (drawH > 60) {
         ctx.fillStyle = chapter.platformSide;
-        ctx.globalAlpha = 0.38;
-        ctx.fillRect(x, y + Math.min(90, drawH * 0.45), p.w, drawH - Math.min(90, drawH * 0.45));
+        ctx.globalAlpha = 0.34;
+        ctx.fillRect(x, y + Math.min(95, drawH * 0.48), p.w, drawH - Math.min(95, drawH * 0.48));
         ctx.globalAlpha = p.kind === 'fake_floor' ? (trapRadar ? 0.65 : 0.94) : 1;
       }
-      if (this.groundPattern && drawH >= 64 && p.kind !== 'fake_floor') {
+
+      if (this.groundPattern && drawH >= 52 && p.kind !== 'fake_floor') {
         ctx.fillStyle = this.groundPattern;
-        ctx.fillRect(x, y + 8, p.w, drawH - 8);
+        ctx.fillRect(x, y + 10, p.w, drawH - 10);
+      }
+
+      // Architectural concrete/steel corner pilasters + top cornice beam
+      if (p.w >= 48) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+        ctx.fillRect(x, y + 8, 5, drawH - 8);
+        ctx.fillRect(x + p.w - 5, y + 8, 5, drawH - 8);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.fillRect(x, y + 9, p.w, 4);
+      }
+
+      // Sleek cantilevered glass balcony / beam trim on floating sky-decks
+      if (!isGroundSkirt && p.kind === 'solid') {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.fillRect(x + 8, y + 11, Math.max(8, p.w - 16), Math.max(4, drawH - 16));
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+        ctx.fillRect(x + 4, y + drawH - 4, Math.max(6, p.w - 8), 3);
       }
     }
 
-    // Top lip
-    const topColor =
+    // 3D Perspective Top Roof Plane (Grass Field on modern buildings, Ice/Spring cap on special pads)
+    const roofColor =
+      p.kind === 'ice'
+        ? '#bae6fd'
+        : p.kind === 'bounce'
+        ? '#059669'
+        : hasGrassRoof
+        ? grassPal.roofDeck
+        : chapter.platformTop;
+
+    ctx.fillStyle = roofColor;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + dx3D, y - dy3D);
+    ctx.lineTo(x + p.w + dx3D, y - dy3D);
+    ctx.lineTo(x + p.w, y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle 3D roof grass texture stripes for depth
+    if (hasGrassRoof) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.beginPath();
+      ctx.moveTo(x + 4, y - 2);
+      ctx.lineTo(x + dx3D, y - dy3D + 2);
+      ctx.lineTo(x + p.w + dx3D - 4, y - dy3D + 2);
+      ctx.lineTo(x + p.w - 4, y - 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Front Roof Parapet / Lush Green Grass Overhang Lip
+    const lipColor =
       p.kind === 'ice'
         ? '#e0f2fe'
         : p.kind === 'bounce'
         ? '#10b981'
-        : p.kind === 'crumble'
-        ? '#94a3b8'
+        : hasGrassRoof
+        ? grassPal.roofLip
         : chapter.platformTop;
-    ctx.fillStyle = topColor;
+    ctx.fillStyle = lipColor;
     ctx.fillRect(x, y, p.w, 8);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.fillStyle = hasGrassRoof ? 'rgba(187, 247, 208, 0.48)' : 'rgba(255, 255, 255, 0.34)';
     ctx.fillRect(x, y, p.w, 2);
 
+    if (hasGrassRoof && p.w >= 24) {
+      ctx.fillStyle = grassPal.roofDeck;
+      for (let gx = x + 6; gx < x + p.w - 10; gx += 18) {
+        ctx.fillRect(gx, y + 7, 8, 4);
+      }
+    }
+
     if (!isGroundSkirt) {
-      ctx.strokeStyle = 'rgba(2, 6, 23, 0.65)';
-      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.6)';
+      ctx.lineWidth = 1.2;
       ctx.strokeRect(x, y, p.w, drawH);
     }
 
@@ -1793,12 +2174,6 @@ export class GameRenderer {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
       for (let sx = x + 14; sx < x + p.w - 20; sx += 46) {
         ctx.fillRect(sx, y + 10, 12, Math.min(18, drawH - 14));
-      }
-    } else if (chapter.id === 'alpine_wind' && p.kind === 'solid') {
-      // Soft green turf overhang tufts
-      ctx.fillStyle = chapter.platformTop;
-      for (let gx = x + 6; gx < x + p.w - 14; gx += 22) {
-        ctx.fillRect(gx, y + 7, 10, 4);
       }
     } else if (chapter.id === 'orbital_space' && p.kind === 'solid' && !isGroundSkirt) {
       // Sleek glowing energy rail under floating space decks
@@ -1810,15 +2185,21 @@ export class GameRenderer {
       const bounceLift = p.triggered ? Math.sin(timeSec * 30) * 3 : 0;
       ctx.fillStyle = '#34d399';
       ctx.fillRect(coilX, y - 6 + bounceLift, coilW, 7);
-    } else if (p.kind === 'trapdoor' && p.triggered) {
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(x + 1, y);
-      ctx.lineTo(x + 1, y + Math.min(drawH, 48));
-      ctx.moveTo(x + p.w - 1, y);
-      ctx.lineTo(x + p.w - 1, y + Math.min(drawH, 48));
-      ctx.stroke();
+    } else if (p.kind === 'trapdoor') {
+      // Subtle architectural trapdoor warning seams
+      ctx.fillStyle = p.triggered ? 'rgba(248, 113, 113, 0.75)' : 'rgba(251, 191, 36, 0.35)';
+      ctx.fillRect(x + 2, y + 10, 4, 4);
+      ctx.fillRect(x + p.w - 6, y + 10, 4, 4);
+      if (p.triggered) {
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.75)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x + 1, y);
+        ctx.lineTo(x + 1, y + Math.min(drawH, 48));
+        ctx.moveTo(x + p.w - 1, y);
+        ctx.lineTo(x + p.w - 1, y + Math.min(drawH, 48));
+        ctx.stroke();
+      }
     } else if (p.kind === 'crumble') {
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
       ctx.lineWidth = 1.5;
@@ -1988,6 +2369,67 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private drawPowerUp(ctx: CanvasRenderingContext2D, item: PowerUpItem, timeSec: number): void {
+    const cx = item.x + item.w * 0.5;
+    const cy = item.y + item.h * 0.5;
+    if (this.warmGlowSprite) {
+      ctx.save();
+      ctx.globalAlpha = 0.65 + Math.sin(timeSec * 6) * 0.15;
+      ctx.drawImage(this.warmGlowSprite, cx - 22, cy - 22, 44, 44);
+      ctx.restore();
+    }
+
+    ctx.save();
+    // Cream stem
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.roundRect(item.x + 5, item.y + 11, item.w - 10, item.h - 11, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Eyes on stem
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(cx - 3.5, item.y + 14, 2, 4);
+    ctx.fillRect(cx + 1.5, item.y + 14, 2, 4);
+
+    // Classic crimson mushroom cap with white spots
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.roundRect(item.x, item.y, item.w, 14, [11, 11, 4, 4]);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, item.y + 6, 3.2, 0, Math.PI * 2);
+    ctx.arc(item.x + 5, item.y + 9, 2.2, 0, Math.PI * 2);
+    ctx.arc(item.x + item.w - 5, item.y + 9, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawPopups(ctx: CanvasRenderingContext2D, popups: readonly FloatingPopup[]): void {
+    ctx.save();
+    ctx.font = '800 12px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < popups.length; i++) {
+      const pop = popups[i];
+      ctx.globalAlpha = Math.max(0, Math.min(1, pop.life / pop.maxLife));
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#020617';
+      ctx.strokeText(pop.text, pop.x, pop.y);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.restore();
+  }
+
   private drawCritter(
     ctx: CanvasRenderingContext2D,
     c: PatrolCritter,
@@ -1998,6 +2440,66 @@ export class GameRenderer {
     if (c.squashed) {
       ctx.fillStyle = '#78350f';
       ctx.fillRect(c.x - 3, c.y + c.h - 7, c.w + 6, 7);
+      ctx.restore();
+      return;
+    }
+
+    if (c.critterKind === 'shell') {
+      const isTucked = c.shellState === 'tucked' || c.shellState === 'sliding';
+      const spinShift = c.shellState === 'sliding' ? Math.sin(timeSec * 36) * 3 : 0;
+
+      if (isTucked) {
+        // Classic Koopa Shell resting or spinning rapidly!
+        ctx.fillStyle = '#15803d';
+        ctx.beginPath();
+        ctx.roundRect(c.x + 1, c.y + 5, c.w - 2, c.h - 5, [11, 11, 4, 4]);
+        ctx.fill();
+        ctx.fillStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.roundRect(c.x + 3, c.y + 7, c.w - 6, c.h - 10, [9, 9, 3, 3]);
+        ctx.fill();
+        // Shell ridge stripe
+        ctx.fillStyle = '#dcfce7';
+        ctx.fillRect(c.x + 1, c.y + c.h - 6, c.w - 2, 4);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(c.x + c.w * 0.5 - 3 + spinShift, c.y + 9, 6, 8);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(c.x + 1, c.y + 5, c.w - 2, c.h - 5, [11, 11, 4, 4]);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      // Upright Shell Trooper
+      const wobble = Math.sin(timeSec * 12 + c.x * 0.1) * 2;
+      const dir = c.vx >= 0 ? 1 : -1;
+      // Shoes
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(c.x + 3 + wobble, c.y + c.h - 5, 7, 5);
+      ctx.fillRect(c.x + c.w - 10 - wobble, c.y + c.h - 5, 7, 5);
+      // Cream torso
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.roundRect(c.x + 4, c.y + 8, c.w - 8, c.h - 11, 4);
+      ctx.fill();
+      // Emerald shell back
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath();
+      ctx.roundRect(dir === 1 ? c.x + 1 : c.x + 7, c.y + 4, c.w - 8, c.h - 9, 7);
+      ctx.fill();
+      ctx.strokeStyle = '#dcfce7';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(dir === 1 ? c.x + 3 : c.x + 9, c.y + 7, c.w - 12, c.h - 15);
+      // Head & eyes
+      const headX = dir === 1 ? c.x + c.w - 12 : c.x + 2;
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.roundRect(headX, c.y, 11, 11, 4);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(dir === 1 ? headX + 6 : headX + 2, c.y + 3, 2.5, 3.5);
       ctx.restore();
       return;
     }
@@ -2126,10 +2628,14 @@ export class GameRenderer {
     accentColor: string,
     timeSec: number
   ): void {
+    const blinkHide = Boolean(p.invulnBlinking) && Math.floor(timeSec * 18) % 2 === 1;
+    const superScale = p.isSuper ? 1.15 : 1;
+
     if (p.scarfNodes.length >= 2) {
       ctx.save();
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 6;
+      if (blinkHide) ctx.globalAlpha = 0.35;
+      ctx.strokeStyle = p.isSuper ? '#fbbf24' : '#ef4444';
+      ctx.lineWidth = p.isSuper ? 7 : 6;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -2145,13 +2651,22 @@ export class GameRenderer {
     const anchorY = p.gravityDir === 1 ? p.y + PLAYER_H : p.y;
 
     ctx.save();
+    if (blinkHide) ctx.globalAlpha = 0.38;
     ctx.translate(cx, anchorY);
     if (p.dead) {
       ctx.translate(0, -PLAYER_H * 0.5);
       ctx.rotate(p.deathAngle);
       ctx.translate(0, PLAYER_H * 0.5);
     }
-    ctx.scale(p.scaleX, p.scaleY * p.gravityDir);
+    ctx.scale(p.scaleX * superScale, p.scaleY * p.gravityDir * superScale);
+
+    if (p.isSuper && !p.dead) {
+      const auraPulse = 0.22 + Math.sin(timeSec * 8) * 0.08;
+      ctx.fillStyle = `rgba(251, 191, 36, ${auraPulse.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(0, -PLAYER_H * 0.5, 21, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     const w = PLAYER_W;
     const h = PLAYER_H;

@@ -6,8 +6,10 @@ import {
   computeWindForceAt,
   findFloorYBelow,
   resolveCritterInteraction,
+  resolveShellHitAction,
   resolveVerticalPlatformCollision,
   shouldSkipHorizontalPushout,
+  stepPowerUpItem,
 } from './physics';
 
 test('vertical moving platform step computes accurate delta and velocity', () => {
@@ -201,4 +203,71 @@ test('landing from above stomps patrol critters while side collision hurts playe
     ch: 22,
   });
   assert.equal(hurt, 'hurt');
+});
+
+test('resolveShellHitAction handles walk, tucked, and sliding shell states cleanly', () => {
+  assert.equal(resolveShellHitAction('shell', 'walk', 'stomp'), 'tuck');
+  assert.equal(resolveShellHitAction('shell', 'walk', 'hurt'), 'hurt');
+  assert.equal(resolveShellHitAction('shell', 'tucked', 'hurt'), 'kick');
+  assert.equal(resolveShellHitAction('shell', 'tucked', 'stomp'), 'kick');
+  assert.equal(resolveShellHitAction('shell', 'sliding', 'stomp'), 'tuck');
+  assert.equal(resolveShellHitAction('shell', 'sliding', 'hurt'), 'hurt');
+  assert.equal(resolveShellHitAction('walker', undefined, 'stomp'), 'tuck');
+});
+
+test('stepPowerUpItem emerges upward, falls onto solid floor, and bounces off warp pipes', () => {
+  const item = {
+    id: 'm1',
+    kind: 'mushroom' as const,
+    x: 200,
+    y: 286,
+    w: 24,
+    h: 24,
+    vx: 90,
+    vy: 0,
+    active: true,
+    emergeTargetY: 276,
+  };
+  const platforms = [
+    {
+      id: 'floor',
+      x: 0,
+      y: 420,
+      w: 600,
+      h: 120,
+      kind: 'solid' as const,
+      origX: 0,
+      origY: 420,
+      triggered: false,
+      triggerTimer: 0,
+      vy: 0,
+      vx: 0,
+      fallen: false,
+      phase: 0,
+    },
+  ];
+  const pipes = [
+    {
+      id: 'pipe1',
+      x: 260,
+      y: 360,
+      w: 52,
+      h: 60,
+      kind: 'entry' as const,
+    },
+  ];
+
+  // Emerge to top of block (10px at 52px/s with dt=0.02 takes 10 steps)
+  for (let i = 0; i < 10; i++) {
+    stepPowerUpItem(item, platforms, pipes, 1200, 0.02);
+  }
+  assert.equal(item.emergeTargetY, undefined);
+  assert.equal(item.y, 276);
+
+  // Drop to floor and bounce off pipe on right
+  for (let i = 0; i < 60; i++) {
+    stepPowerUpItem(item, platforms, pipes, 1200, 0.02);
+  }
+  assert.equal(item.y + item.h, 420);
+  assert.ok(item.vx < 0, 'Mushroom should bounce left after hitting pipe');
 });

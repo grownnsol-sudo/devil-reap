@@ -132,10 +132,11 @@ function makeCritter(
   floorY: number,
   minX: number,
   maxX: number,
-  speed = 62
+  speed = 62,
+  critterKind: 'walker' | 'shell' = 'walker'
 ): PatrolCritter {
   const w = 26;
-  const h = 22;
+  const h = critterKind === 'shell' ? 24 : 22;
   return {
     id,
     x,
@@ -147,7 +148,39 @@ function makeCritter(
     vx: speed,
     squashed: false,
     squashTimer: 0,
+    critterKind,
+    shellState: critterKind === 'shell' ? 'walk' : undefined,
   };
+}
+
+function addMarioBlockRow(
+  platforms: Platform[],
+  prefix: string,
+  startX: number,
+  y: number,
+  pattern: readonly ('brick' | 'coin' | 'mushroom')[]
+): void {
+  const blockSize = 34;
+  const pitch = 35;
+  for (let i = 0; i < pattern.length; i++) {
+    const cell = pattern[i];
+    const bx = startX + i * pitch;
+    if (cell === 'brick') {
+      platforms.push(makePlatform(`${prefix}_b_${i}`, bx, y, blockSize, blockSize, 'brick'));
+    } else if (cell === 'mushroom') {
+      platforms.push(
+        makePlatform(`${prefix}_q_${i}`, bx, y, blockSize, blockSize, 'mystery', {
+          mysteryReward: 'mushroom',
+        })
+      );
+    } else {
+      platforms.push(
+        makePlatform(`${prefix}_q_${i}`, bx, y, blockSize, blockSize, 'mystery', {
+          mysteryReward: 'coin',
+        })
+      );
+    }
+  }
 }
 
 function makePipe(
@@ -385,11 +418,9 @@ function appendChapterChunk(
         }),
         makePlatform(`${prefix}_b`, cursorX + w1 + wTrap, nextY, w2, VIRTUAL_HEIGHT - nextY, 'solid')
       );
-      // Mario-style ? Mystery block above safe opening pad + guiding coins over trapdoor
+      // Mario-style Brick + ? Mushroom block row above opening pad
       if (idx === 0) {
-        platforms.push(
-          makePlatform(`${prefix}_q`, cursorX + 42, cursorY - 102, 34, 34, 'mystery')
-        );
+        addMarioBlockRow(platforms, `${prefix}_row`, cursorX + 18, cursorY - 102, ['brick', 'mushroom', 'brick']);
       }
       addCoinArc(coins, `${prefix}_arc`, cursorX + w1 - 8, cursorX + w1 + wTrap + 8, Math.min(cursorY, nextY), 58, 3);
       if (difficulty > 0.22) {
@@ -437,9 +468,9 @@ function appendChapterChunk(
     case 'city_manhole_ambush': {
       const width = 290;
       platforms.push(
-        makePlatform(`${prefix}_floor`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'solid'),
-        makePlatform(`${prefix}_q`, cursorX + 128, cursorY - 104, 34, 34, 'mystery')
+        makePlatform(`${prefix}_floor`, cursorX, cursorY, width, VIRTUAL_HEIGHT - cursorY, 'solid')
       );
+      addMarioBlockRow(platforms, `${prefix}_row`, cursorX + 94, cursorY - 104, ['brick', 'coin', 'brick']);
       addCoinArc(coins, `${prefix}_c1`, cursorX + 46, cursorX + 108, cursorY, 44, 2);
       hazards.push(
         makeHazard(`${prefix}_p1`, cursorX + 55, cursorY - 26, 44, 26, 'pop_spike', {
@@ -456,7 +487,7 @@ function appendChapterChunk(
         );
       } else {
         critters.push(
-          makeCritter(`${prefix}_bot`, cursorX + 195, cursorY, cursorX + 145, cursorX + width - 16, 48)
+          makeCritter(`${prefix}_bot`, cursorX + 195, cursorY, cursorX + 145, cursorX + width - 16, 48, 'shell')
         );
       }
       return { nextX: cursorX + width, nextY: cursorY };
@@ -1207,14 +1238,13 @@ function appendStageArchetypeSetpiece(
       platforms.push(
         makePlatform(`${prefix}_low`, cursorX, cursorY, laneW + 90, VIRTUAL_HEIGHT - cursorY, deckKind),
         makePlatform(`${prefix}_step`, cursorX + 18, stepY, stepW, 22, 'solid'),
-        makePlatform(`${prefix}_high`, cursorX + 108, highY, laneW - 35, 24, 'solid'),
-        makePlatform(`${prefix}_q1`, cursorX + 145, highY - 92, 34, 34, 'mystery'),
-        makePlatform(`${prefix}_q2`, cursorX + 225, highY - 92, 34, 34, 'mystery')
+        makePlatform(`${prefix}_high`, cursorX + 108, highY, laneW - 35, 24, 'solid')
       );
+      addMarioBlockRow(platforms, `${prefix}_qrow`, cursorX + 140, highY - 94, ['brick', 'coin', 'brick', 'mushroom']);
       addCoinArc(coins, `${prefix}_hi_coins`, cursorX + 122, cursorX + 108 + laneW - 55, highY, 26, 4);
       critters.push(
-        makeCritter(`${prefix}_low_c1`, cursorX + 120, cursorY, cursorX + 75, cursorX + laneW + 40, 58),
-        makeCritter(`${prefix}_low_c2`, cursorX + 240, cursorY, cursorX + 160, cursorX + laneW + 75, -62)
+        makeCritter(`${prefix}_low_c1`, cursorX + 120, cursorY, cursorX + 75, cursorX + laneW + 40, 58, 'shell'),
+        makeCritter(`${prefix}_low_c2`, cursorX + 240, cursorY, cursorX + 160, cursorX + laneW + 75, -62, 'walker')
       );
       return { nextX: cursorX + laneW + 90, nextY: cursorY };
     }
@@ -1245,19 +1275,17 @@ function appendStageArchetypeSetpiece(
     }
 
     case 6: {
-      // Mario Mystery Row & Stomp-Chain Critter Parade!
+      // Mario Brick + Mystery Row & Stomp/Shell Chain Parade!
       const deckW = 340;
       platforms.push(
-        makePlatform(`${prefix}_deck`, cursorX, cursorY, deckW, VIRTUAL_HEIGHT - cursorY, deckKind),
-        makePlatform(`${prefix}_q1`, cursorX + 95, cursorY - 102, 34, 34, 'mystery'),
-        makePlatform(`${prefix}_q2`, cursorX + 137, cursorY - 102, 34, 34, 'mystery'),
-        makePlatform(`${prefix}_q3`, cursorX + 179, cursorY - 102, 34, 34, 'mystery')
+        makePlatform(`${prefix}_deck`, cursorX, cursorY, deckW, VIRTUAL_HEIGHT - cursorY, deckKind)
       );
+      addMarioBlockRow(platforms, `${prefix}_mrow`, cursorX + 86, cursorY - 102, ['brick', 'coin', 'brick', 'mushroom', 'brick']);
       critters.push(
-        makeCritter(`${prefix}_c1`, cursorX + 95, cursorY, cursorX + 40, cursorX + 185, 58),
-        makeCritter(`${prefix}_c2`, cursorX + 215, cursorY, cursorX + 145, cursorX + deckW - 25, -64)
+        makeCritter(`${prefix}_c1`, cursorX + 95, cursorY, cursorX + 40, cursorX + 290, 58, 'shell'),
+        makeCritter(`${prefix}_c2`, cursorX + 215, cursorY, cursorX + 115, cursorX + deckW - 25, -64, 'walker')
       );
-      addCoinArc(coins, `${prefix}_top_coins`, cursorX + 95, cursorX + 213, cursorY - 118, 22, 3);
+      addCoinArc(coins, `${prefix}_top_coins`, cursorX + 95, cursorX + 213, cursorY - 122, 22, 3);
       return { nextX: cursorX + deckW, nextY: cursorY };
     }
 
@@ -1408,41 +1436,39 @@ function generateBonusRoom(
     // Double-Deck Coin Vault with bounce spring up to golden sky bridge
     platforms.push(
       makePlatform('bonus_b1', 210, floorY - 12, 72, 16, 'bounce', { bounceForce: -780 }),
-      makePlatform('bonus_hi', 310, 235, 360, 26, 'solid'),
-      makePlatform('bonus_q1', 390, 138, 34, 34, 'mystery'),
-      makePlatform('bonus_q2', 495, 138, 34, 34, 'mystery')
+      makePlatform('bonus_hi', 310, 235, 360, 26, 'solid')
     );
+    addMarioBlockRow(platforms, 'bonus_row', 375, 136, ['brick', 'coin', 'mushroom', 'coin', 'brick']);
     for (let i = 0; i < 8; i++) {
       coins.push(makeCoin(`bc_hi_${i}`, 335 + i * 42, 200 - (i % 2) * 14, i * 0.4));
     }
     for (let i = 0; i < 7; i++) {
       coins.push(makeCoin(`bc_lo_${i}`, 340 + i * 52, floorY - 34, i * 0.6));
     }
-    critters.push(makeCritter('bonus_cr1', 460, floorY, 330, 740, 56));
+    critters.push(makeCritter('bonus_cr1', 460, floorY, 330, 740, 56, 'shell'));
   } else if (layoutVariant === 1) {
     // Staircase Treasury
     platforms.push(
       makePlatform('bonus_st1', 220, 365, 110, 24, 'solid'),
       makePlatform('bonus_st2', 360, 300, 120, 24, 'solid'),
-      makePlatform('bonus_st3', 515, 240, 220, 24, 'solid'),
-      makePlatform('bonus_q1', 560, 142, 34, 34, 'mystery'),
-      makePlatform('bonus_q2', 640, 142, 34, 34, 'mystery')
+      makePlatform('bonus_st3', 515, 240, 220, 24, 'solid')
     );
+    addMarioBlockRow(platforms, 'bonus_row', 550, 140, ['brick', 'mushroom', 'brick', 'coin']);
     addCoinArc(coins, 'bc_s1', 235, 315, 365, 24, 3);
     addCoinArc(coins, 'bc_s2', 375, 465, 300, 24, 3);
     for (let i = 0; i < 6; i++) {
       coins.push(makeCoin(`bc_top_${i}`, 535 + i * 36, 206, i * 0.5));
       coins.push(makeCoin(`bc_bot_${i}`, 360 + i * 68, floorY - 34, i * 0.4));
     }
-    critters.push(makeCritter('bonus_cr1', 520, floorY, 340, 770, -60));
+    critters.push(makeCritter('bonus_cr1', 520, floorY, 340, 770, -60, 'shell'));
   } else {
     // Floating Crystal Vault
     platforms.push(
       makePlatform('bonus_d1', 220, 335, 145, 24, 'solid'),
       makePlatform('bonus_d2', 425, 265, 170, 24, 'solid'),
-      makePlatform('bonus_d3', 655, 335, 145, 24, 'solid'),
-      makePlatform('bonus_q1', 492, 165, 34, 34, 'mystery')
+      makePlatform('bonus_d3', 655, 335, 145, 24, 'solid')
     );
+    addMarioBlockRow(platforms, 'bonus_row', 455, 162, ['brick', 'mushroom', 'brick']);
     for (let i = 0; i < 4; i++) {
       coins.push(makeCoin(`bc_d1_${i}`, 245 + i * 32, 302, i * 0.4));
       coins.push(makeCoin(`bc_d2_${i}`, 450 + i * 38, 232, i * 0.5));
@@ -1451,7 +1477,7 @@ function generateBonusRoom(
     for (let i = 0; i < 5; i++) {
       coins.push(makeCoin(`bc_fl_${i}`, 300 + i * 95, floorY - 32, i * 0.7));
     }
-    critters.push(makeCritter('bonus_cr1', 480, floorY, 260, 760, 62));
+    critters.push(makeCritter('bonus_cr1', 480, floorY, 260, 760, 62, 'shell'));
   }
 
   // Exit Pipe cleanly placed on right side
@@ -1472,12 +1498,14 @@ function generateBonusRoom(
 function buildOpeningArea(
   openingStyle: number,
   chapterNum: number,
+  stageInCh: number,
   platforms: Platform[],
   pipes: WarpPipe[],
   coins: Coin[],
   critters: PatrolCritter[]
 ): { nextX: number; nextY: number; startY: number } {
   const deckKind: Platform['kind'] = chapterNum === 4 ? 'ice' : 'solid';
+  const openCritterKind: 'walker' | 'shell' = stageInCh % 2 === 0 ? 'shell' : 'walker';
   switch (openingStyle) {
     case 1: {
       // Immediate Ascending Mario Step Blocks
@@ -1485,9 +1513,9 @@ function buildOpeningArea(
       platforms.push(
         makePlatform('start_pad', 0, startY, 210, VIRTUAL_HEIGHT - startY, 'solid'),
         makePlatform('open_s1', 265, startY - 48, 95, VIRTUAL_HEIGHT - (startY - 48), deckKind),
-        makePlatform('open_s2', 415, startY - 96, 120, VIRTUAL_HEIGHT - (startY - 96), deckKind),
-        makePlatform('open_q', 458, startY - 196, 34, 34, 'mystery')
+        makePlatform('open_s2', 415, startY - 96, 120, VIRTUAL_HEIGHT - (startY - 96), deckKind)
       );
+      addMarioBlockRow(platforms, 'open_row', 422, startY - 196, ['brick', 'mushroom', 'brick']);
       addCoinArc(coins, 'open_arc1', 180, 285, startY - 24, 42, 3);
       addCoinArc(coins, 'open_arc2', 330, 445, startY - 72, 42, 3);
       return { nextX: 535, nextY: startY - 96, startY };
@@ -1499,6 +1527,7 @@ function buildOpeningArea(
         makePlatform('start_pad', 0, startY, 215, VIRTUAL_HEIGHT - startY, 'solid'),
         makePlatform('open_mid', 280, 385, 250, VIRTUAL_HEIGHT - 385, deckKind)
       );
+      addMarioBlockRow(platforms, 'open_row', 298, 283, ['brick', 'mushroom', 'brick']);
       pipes.push(makePipe('open_pipe', 425, 385, 52, 'decor', { colorScheme: 'emerald' }));
       addCoinArc(coins, 'open_drop', 185, 315, 295, 36, 4);
       addCoinArc(coins, 'open_p_arc', 405, 495, 330, 36, 3);
@@ -1513,9 +1542,9 @@ function buildOpeningArea(
         makePlatform('open_spr', 175, startY + 4, 72, VIRTUAL_HEIGHT - startY, 'bounce', {
           bounceForce: -810,
         }),
-        makePlatform('open_hi', 315, hiY, 185, VIRTUAL_HEIGHT - hiY, deckKind),
-        makePlatform('open_q', 392, hiY - 100, 34, 34, 'mystery')
+        makePlatform('open_hi', 315, hiY, 185, VIRTUAL_HEIGHT - hiY, deckKind)
       );
+      addMarioBlockRow(platforms, 'open_row', 355, hiY - 100, ['brick', 'mushroom', 'brick']);
       addCoinArc(coins, 'open_vault', 195, 345, hiY - 24, 52, 4);
       return { nextX: 500, nextY: hiY, startY };
     }
@@ -1523,12 +1552,12 @@ function buildOpeningArea(
       // Elevated Pipe Runway
       const startY = 370;
       platforms.push(
-        makePlatform('start_pad', 0, startY, 410, VIRTUAL_HEIGHT - startY, 'solid'),
-        makePlatform('open_q', 195, startY - 100, 34, 34, 'mystery')
+        makePlatform('start_pad', 0, startY, 410, VIRTUAL_HEIGHT - startY, 'solid')
       );
+      addMarioBlockRow(platforms, 'open_row', 148, startY - 100, ['brick', 'mushroom', 'brick']);
       pipes.push(makePipe('open_pipe', 295, startY, 54, 'decor', { colorScheme: 'emerald' }));
       addCoinArc(coins, 'open_arc', 275, 365, startY - 56, 36, 3);
-      critters.push(makeCritter('open_cr', 175, startY, 120, 275, 52));
+      critters.push(makeCritter('open_cr', 175, startY, 120, 275, 52, openCritterKind));
       return { nextX: 410, nextY: startY, startY };
     }
     case 5: {
@@ -1537,24 +1566,24 @@ function buildOpeningArea(
       platforms.push(
         makePlatform('start_pad', 0, startY, 420, VIRTUAL_HEIGHT - startY, 'solid'),
         makePlatform('open_step', 130, startY - 54, 72, 22, deckKind),
-        makePlatform('open_sky', 225, startY - 108, 170, 24, deckKind),
-        makePlatform('open_q', 295, startY - 204, 34, 34, 'mystery')
+        makePlatform('open_sky', 225, startY - 108, 170, 24, deckKind)
       );
+      addMarioBlockRow(platforms, 'open_row', 260, startY - 204, ['brick', 'mushroom', 'brick']);
       addCoinArc(coins, 'open_sky_c', 235, 375, startY - 108, 24, 3);
-      critters.push(makeCritter('open_cr', 250, startY, 155, 395, -56));
+      critters.push(makeCritter('open_cr', 250, startY, 155, 395, -56, openCritterKind));
       return { nextX: 420, nextY: startY, startY };
     }
     case 0:
     default: {
-      // Classic Wide Mario Opening + Pipe Hurdle + Critter
+      // Classic Wide Mario Opening + Pipe Hurdle + Mushroom Block Row + Shell/Walker Critter
       const startY = GROUND_Y;
       platforms.push(
-        makePlatform('start_pad', 0, startY, 440, VIRTUAL_HEIGHT - startY, 'solid'),
-        makePlatform('open_q', 160, startY - 102, 34, 34, 'mystery')
+        makePlatform('start_pad', 0, startY, 440, VIRTUAL_HEIGHT - startY, 'solid')
       );
+      addMarioBlockRow(platforms, 'open_row', 136, startY - 102, ['brick', 'mushroom', 'brick', 'coin']);
       pipes.push(makePipe('open_pipe', 325, startY, 50, 'decor', { colorScheme: 'emerald' }));
       addCoinArc(coins, 'open_arc', 305, 395, startY - 54, 38, 3);
-      critters.push(makeCritter('open_cr', 225, startY, 130, 305, 50));
+      critters.push(makeCritter('open_cr', 225, startY, 130, 305, 50, openCritterKind));
       return { nextX: 440, nextY: startY, startY };
     }
   }
@@ -1582,7 +1611,7 @@ export function generateStage(stageNumber: number): StageData {
   const fakeGoals: GoalDoor[] = [];
 
   const openingStyle = (chapterNum * 2 + stageInCh) % 6;
-  const opening = buildOpeningArea(openingStyle, chapterNum, platforms, pipes, coins, critters);
+  const opening = buildOpeningArea(openingStyle, chapterNum, stageInCh, platforms, pipes, coins, critters);
   const startY = opening.startY;
   let cursorX = opening.nextX;
   let cursorY = opening.nextY;
@@ -1754,7 +1783,7 @@ export function generateStage(stageNumber: number): StageData {
     platforms.push(makePlatform('end_pad', endPadX, endY, endPadW, VIRTUAL_HEIGHT - endY, 'solid'));
   }
 
-  // Patrol critter on safe end pad in early stages, hazards on Stage 4+
+  // Patrol critter / shell trooper on safe end pad in early stages, hazards on Stage 4+
   if (stageInCh <= 3) {
     critters.push(
       makeCritter(
@@ -1763,7 +1792,8 @@ export function generateStage(stageNumber: number): StageData {
         endY,
         endPadX + 76,
         endPadX + endPadW - 104,
-        48 + difficulty * 28
+        48 + difficulty * 28,
+        'shell'
       )
     );
   } else {
@@ -1911,7 +1941,7 @@ export function validateStageReachability(stage: StageData): {
   }
 
   const usable = [...stage.platforms]
-    .filter((p) => p.kind !== 'fake_floor' && p.kind !== 'mystery')
+    .filter((p) => p.kind !== 'fake_floor' && p.kind !== 'mystery' && p.kind !== 'brick')
     .sort((a, b) => a.x - b.x);
   let maxReachX = usable[0].x + usable[0].w;
   for (let i = 1; i < usable.length; i++) {

@@ -82,53 +82,61 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       {/* Center Title Lockup */}
       <div className="flex flex-col items-center text-center my-auto sm:-mt-6 max-w-xl mx-auto px-2">
         <svg
-          viewBox="0 0 420 124"
-          className="w-full max-w-[280px] sm:max-w-[390px] md:max-w-[440px] h-auto"
+          viewBox="0 0 460 124"
+          className="w-full max-w-[300px] sm:max-w-[420px] md:max-w-[470px] h-auto"
           role="img"
-          aria-label="Devil's Leap"
+          aria-label="Super Jump Adventure"
         >
+          {/* Golden adventure wing accents */}
           <path
-            d="M72 44 C56 26, 52 12, 68 8 C72 22, 82 32, 92 38 Z"
-            fill="#ef4444"
+            d="M32 54 C14 42, 10 26, 26 24 C28 34, 34 40, 42 44 Z"
+            fill="#f59e0b"
             stroke="#0f172a"
-            strokeWidth="3"
+            strokeWidth="2.5"
           />
           <path
-            d="M348 44 C364 26, 368 12, 352 8 C348 22, 338 32, 328 38 Z"
-            fill="#ef4444"
+            d="M428 54 C446 42, 450 26, 434 24 C432 34, 426 40, 418 44 Z"
+            fill="#f59e0b"
             stroke="#0f172a"
-            strokeWidth="3"
+            strokeWidth="2.5"
+          />
+          {/* Top star crest */}
+          <polygon
+            points="230,6 236,18 249,20 239,29 242,42 230,35 218,42 221,29 211,20 224,18"
+            fill="#fbbf24"
+            stroke="#0f172a"
+            strokeWidth="2.5"
           />
           <rect
-            x="30"
+            x="22"
             y="28"
-            width="360"
-            height="76"
-            rx="12"
+            width="416"
+            height="78"
+            rx="14"
             fill="#0f172a"
             stroke="#f59e0b"
             strokeWidth="3.5"
           />
-          <circle cx="44" cy="42" r="3" fill="#64748b" />
-          <circle cx="376" cy="42" r="3" fill="#64748b" />
-          <circle cx="44" cy="90" r="3" fill="#64748b" />
-          <circle cx="376" cy="90" r="3" fill="#64748b" />
+          <circle cx="36" cy="42" r="3" fill="#64748b" />
+          <circle cx="424" cy="42" r="3" fill="#64748b" />
+          <circle cx="36" cy="92" r="3" fill="#64748b" />
+          <circle cx="424" cy="92" r="3" fill="#64748b" />
 
           <text
-            x="210"
-            y="76"
+            x="230"
+            y="71"
             textAnchor="middle"
             fill="#f8fafc"
             fontFamily="Outfit, system-ui, sans-serif"
             fontWeight="800"
-            fontSize="43"
-            letterSpacing="2"
+            fontSize="27"
+            letterSpacing="1.4"
           >
-            DEVIL&apos;S LEAP
+            SUPER JUMP ADVENTURE
           </text>
           <text
-            x="210"
-            y="95"
+            x="230"
+            y="93"
             textAnchor="middle"
             fill="#fbbf24"
             fontFamily="JetBrains Mono, monospace"

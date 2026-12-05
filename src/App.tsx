@@ -52,6 +52,8 @@ export default function App() {
     totalStars: getTotalStars(saveData),
     coinsCollected: 0,
     totalCoins: 0,
+    score: 0,
+    isSuper: false,
     elapsedMs: 0,
     trapRadarActive: false,
     skipHighlighted: false,

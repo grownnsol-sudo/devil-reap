@@ -53,7 +53,8 @@ export type PlatformKind =
   | 'moving'
   | 'crumble'
   | 'quicksand'
-  | 'mystery';
+  | 'mystery'
+  | 'brick';
 
 export interface Platform {
   id: string;
@@ -62,6 +63,7 @@ export interface Platform {
   w: number;
   h: number;
   kind: PlatformKind;
+  mysteryReward?: 'coin' | 'mushroom';
   // Trigger / runtime behavior params
   triggerDist?: number;
   triggerOnStep?: boolean;
@@ -94,6 +96,29 @@ export interface Coin {
   popTimer?: number;
 }
 
+export interface PowerUpItem {
+  id: string;
+  kind: 'mushroom';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vx: number;
+  vy: number;
+  active: boolean;
+  emergeTargetY?: number;
+}
+
+export interface FloatingPopup {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 export interface PatrolCritter {
   id: string;
   x: number;
@@ -105,6 +130,8 @@ export interface PatrolCritter {
   vx: number;
   squashed: boolean;
   squashTimer: number;
+  critterKind?: 'walker' | 'shell';
+  shellState?: 'walk' | 'tucked' | 'sliding';
 }
 
 export type HazardKind =
@@ -265,6 +292,8 @@ export interface HudSnapshot {
   totalStars: number;
   coinsCollected: number;
   totalCoins: number;
+  score: number;
+  isSuper: boolean;
   elapsedMs: number;
   trapRadarActive: boolean;
   skipHighlighted: boolean;

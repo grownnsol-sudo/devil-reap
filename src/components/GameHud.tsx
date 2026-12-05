@@ -147,6 +147,30 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
+          <div className="hidden md:block h-8 w-px bg-slate-700/70" aria-hidden="true" />
+
+          <div className="hidden md:block text-right">
+            <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+              Score
+            </div>
+            <div className="font-mono font-bold text-base text-sky-300 tabular-nums leading-tight">
+              {hud.score.toString().padStart(4, '0')}
+            </div>
+          </div>
+
+          {hud.isSuper && (
+            <>
+              <div className="h-6 sm:h-8 w-px bg-slate-700/70" aria-hidden="true" />
+              <div
+                data-testid="super-badge"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/60 text-[10px] sm:text-xs font-mono font-extrabold text-emerald-300 leading-tight"
+              >
+                <Sparkles className="w-3 h-3 text-emerald-300" />
+                <span>SUPER</span>
+              </div>
+            </>
+          )}
+
           <div className="h-6 sm:h-8 w-px bg-slate-700/70" aria-hidden="true" />
 
           <div className="text-right">

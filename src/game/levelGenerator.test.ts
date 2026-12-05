@@ -116,6 +116,18 @@ test('stages scale progressively from easy Stage 1 to harder Stage 10 with Mario
     easy.platforms.some((p) => p.kind === 'mystery'),
     'Stage 1 should include Mario-style ? mystery block'
   );
+  assert.ok(
+    easy.platforms.some((p) => p.kind === 'brick'),
+    'Stage 1 should include Mario-style breakable brick blocks'
+  );
+  assert.ok(
+    easy.platforms.some((p) => p.kind === 'mystery' && p.mysteryReward === 'mushroom'),
+    'Stage 1 should include a Super Mushroom ? block'
+  );
+  assert.ok(
+    easy.critters.some((c) => c.critterKind === 'shell'),
+    'Stage 1 should include a kickable shell trooper'
+  );
   assert.ok(easy.critters.length >= 1, 'Early stage should include stompable critter');
   assert.equal(easy.goal.isRunaway, false, 'Stage 1 should not ambush player with runaway door');
 });
@@ -126,11 +138,11 @@ test('stages 1 to 10 in each chapter have distinct layouts and reachable vertica
   // Verify Stage 2 climbs skyward, Stage 3 has floating islands, Stage 4 splits high/low routes,
   // Stage 5 drops to deep valley + bounce tower, Stage 6 & 9 vary start elevations
   const minY = (st: ReturnType<typeof generateStage>) =>
-    Math.min(...st.platforms.filter((p) => p.kind !== 'mystery').map((p) => p.y));
+    Math.min(...st.platforms.filter((p) => p.kind !== 'mystery' && p.kind !== 'brick').map((p) => p.y));
 
   assert.ok(minY(ch1Stages[1]) <= 260, 'Stage 2 should climb to a high sky staircase');
   assert.ok(
-    ch1Stages[2].platforms.some((p) => p.h <= 30 && p.kind !== 'moving' && p.kind !== 'mystery'),
+    ch1Stages[2].platforms.some((p) => p.h <= 30 && p.kind !== 'moving' && p.kind !== 'mystery' && p.kind !== 'brick'),
     'Stage 3 should feature open-abyss floating sky islands'
   );
   assert.ok(
@@ -162,7 +174,7 @@ test('stages 1 to 10 in each chapter have distinct layouts and reachable vertica
 
     // Check vertical step reachability on platforms
     const usable = [...st.platforms]
-      .filter((p) => p.kind !== 'fake_floor' && p.kind !== 'mystery')
+      .filter((p) => p.kind !== 'fake_floor' && p.kind !== 'mystery' && p.kind !== 'brick')
       .sort((a, b) => a.x - b.x);
     let lowestYSoFar = usable[0].y;
     for (let i = 1; i < usable.length; i++) {

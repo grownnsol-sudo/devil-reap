@@ -13,8 +13,10 @@ import {
   computeWindForceAt,
   findFloorYBelow,
   resolveCritterInteraction,
+  resolveShellHitAction,
   resolveVerticalPlatformCollision,
   shouldSkipHorizontalPushout,
+  stepPowerUpItem,
 } from './physics';
 import {
   computeViewportLayout,
@@ -23,7 +25,18 @@ import {
   ParticlePool,
   PlayerRenderState,
 } from './renderer';
-import { Coin, GameState, GoalDoor, HudSnapshot, PatrolCritter, Platform, StageData, WarpPipe } from './types';
+import {
+  Coin,
+  FloatingPopup,
+  GameState,
+  GoalDoor,
+  HudSnapshot,
+  PatrolCritter,
+  Platform,
+  PowerUpItem,
+  StageData,
+  WarpPipe,
+} from './types';
 
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -99,13 +112,20 @@ export class GameEngine {
   private touchJump = false;
   private lastHudEmit = 0;
 
-  // Bonus room, warp pipes, and midway checkpoint state
+  // Bonus room, warp pipes, midway checkpoint, and Mario power-up / score state
   private inBonusRoom = false;
   private checkpointReached = false;
   private onEntryPipe: WarpPipe | null = null;
   private activeEntryPipe: WarpPipe | null = null;
   private pipeWarpPhase: 'none' | 'entering' | 'exiting' = 'none';
   private pipeWarpTimer = 0;
+  private isSuper = false;
+  private score = 0;
+  private damageInvulnTimer = 0;
+  private shellKickSafeTimer = 0;
+  private powerUps: PowerUpItem[] = [];
+  private popups: FloatingPopup[] = [];
+  private lastHudKey = '';
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -223,6 +243,7 @@ export class GameEngine {
       this.stageDeaths = 0;
       this.stageElapsedMs = 0;
       this.trapRadarActive = false;
+      this.score = 0;
     }
     this.totalDeaths = totalDeaths;
     this.totalStars = totalStars;
@@ -237,6 +258,7 @@ export class GameEngine {
   public restartStage(): void {
     this.stage = generateStage(this.stage.stageNumber);
     this.checkpointReached = false;
+    this.score = 0;
     this.resetPlayerToSpawn(true);
     if (this.gameState === 'playing') {
       SoundEngine.setChapterAmbience(this.stage.biome.weatherKind, true, this.stage.chapterNumber);
@@ -317,6 +339,11 @@ export class GameEngine {
     this.deathAngle = 0;
     this.panicked = false;
     this.hitstopTimer = 0;
+    this.isSuper = false;
+    this.damageInvulnTimer = 0;
+    this.shellKickSafeTimer = 0;
+    this.powerUps = [];
+    this.popups = [];
     if (resetCoins) {
       this.coinsCollected = 0;
     }
@@ -325,6 +352,18 @@ export class GameEngine {
       x: this.px + PLAYER_W * 0.5 - i * 5,
       y: this.py + 15,
     }));
+  }
+
+  private addPopup(x: number, y: number, text: string, color = '#fde047'): void {
+    this.popups.push({
+      x,
+      y,
+      vy: -44,
+      text,
+      color,
+      life: 0.78,
+      maxLife: 0.78,
+    });
   }
 
   private respawnPreservingCoins(): void {
@@ -505,6 +544,20 @@ export class GameEngine {
     }
 
     this.stageElapsedMs += dt * 1000;
+    if (this.damageInvulnTimer > 0) {
+      this.damageInvulnTimer = Math.max(0, this.damageInvulnTimer - dt);
+    }
+    if (this.shellKickSafeTimer > 0) {
+      this.shellKickSafeTimer = Math.max(0, this.shellKickSafeTimer - dt);
+    }
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pop = this.popups[i];
+      pop.life -= dt;
+      pop.y += pop.vy * dt;
+      if (pop.life <= 0) {
+        this.popups.splice(i, 1);
+      }
+    }
     this.particles.update(dt);
     this.updateBlink(dt);
     this.updateLightning(dt);
@@ -519,6 +572,7 @@ export class GameEngine {
           this.gravityDir = 1;
           this.inQuicksand = false;
           this.onIce = false;
+          this.powerUps = [];
           this.px = this.stage.bonusRoom.spawn.x;
           this.py = this.stage.bonusRoom.spawn.y;
           this.prevPlayerY = this.py;
@@ -541,6 +595,7 @@ export class GameEngine {
           this.gravityDir = 1;
           this.inQuicksand = false;
           this.onIce = false;
+          this.powerUps = [];
           const fallbackPipe = this.stage.pipes.find((p) => p.kind === 'entry');
           const refPipe = this.activeEntryPipe ?? fallbackPipe;
           this.px = refPipe?.destX ?? this.stage.spawn.x;
@@ -820,19 +875,75 @@ export class GameEngine {
       }
     }
 
-    // Update Mario-style patrol critters
+    // Update Mario-style patrol critters & sliding shells
+    const activePipes = this.getActivePipes();
     for (const c of activeCritters) {
       if (c.squashed) {
         c.squashTimer -= dt;
         continue;
       }
+      if (c.critterKind === 'shell' && c.shellState === 'tucked') {
+        continue;
+      }
       c.x += c.vx * dt;
-      if (c.x <= c.minX) {
-        c.x = c.minX;
-        c.vx = Math.abs(c.vx);
-      } else if (c.x + c.w >= c.maxX) {
-        c.x = c.maxX - c.w;
-        c.vx = -Math.abs(c.vx);
+      const isSliding = c.critterKind === 'shell' && c.shellState === 'sliding';
+      if (isSliding) {
+        // Sliding shell patrols full platform/stage span and bounces off walls & pipes
+        if (c.x < 4) {
+          c.x = 4;
+          c.vx = Math.abs(c.vx);
+        } else if (c.x + c.w > activeWorldW - 4) {
+          c.x = activeWorldW - 4 - c.w;
+          c.vx = -Math.abs(c.vx);
+        }
+        for (const pipe of activePipes) {
+          if (this.overlaps(c.x, c.y, c.w, c.h, pipe.x, pipe.y, pipe.w, pipe.h)) {
+            if (c.vx > 0) {
+              c.x = pipe.x - c.w;
+              c.vx = -Math.abs(c.vx);
+            } else {
+              c.x = pipe.x + pipe.w;
+              c.vx = Math.abs(c.vx);
+            }
+          }
+        }
+        // Knock out other critters along path
+        for (const other of activeCritters) {
+          if (other === c || other.squashed) continue;
+          if (this.overlaps(c.x, c.y, c.w, c.h, other.x, other.y, other.w, other.h)) {
+            other.squashed = true;
+            other.squashTimer = 0.4;
+            this.score += 200;
+            SoundEngine.playStomp();
+            this.addPopup(other.x + other.w * 0.5, other.y - 6, '+200', '#38bdf8');
+            this.particles.burst(other.x + other.w * 0.5, other.y + 8, 10, '#fbbf24', 180, 3.5, 320);
+          }
+        }
+        // Bounce off patrol edge bounds too so shell doesn't walk off abyss edges
+        if (c.x <= c.minX) {
+          c.x = c.minX;
+          c.vx = Math.abs(c.vx);
+        } else if (c.x + c.w >= c.maxX) {
+          c.x = c.maxX - c.w;
+          c.vx = -Math.abs(c.vx);
+        }
+      } else {
+        if (c.x <= c.minX) {
+          c.x = c.minX;
+          c.vx = Math.abs(c.vx);
+        } else if (c.x + c.w >= c.maxX) {
+          c.x = c.maxX - c.w;
+          c.vx = -Math.abs(c.vx);
+        }
+      }
+    }
+
+    // Update active Power-Up Mushrooms
+    for (let i = this.powerUps.length - 1; i >= 0; i--) {
+      const item = this.powerUps[i];
+      stepPowerUpItem(item, activePlatforms, activePipes, activeWorldW, dt);
+      if (!item.active) {
+        this.powerUps.splice(i, 1);
       }
     }
 
@@ -1159,22 +1270,52 @@ export class GameEngine {
             plat.used = true;
             plat.bumpOffset = -10;
             SoundEngine.playBlockBump();
-            SoundEngine.playCoin();
-            this.coinsCollected += 1;
-            activeCoins.push({
-              id: `${plat.id}_pop`,
-              x: plat.x + plat.w * 0.5,
-              y: plat.y - 12,
-              origY: plat.y - 12,
-              collected: false,
-              phase: 0,
-              vy: -260,
-              popTimer: 0.42,
-            });
-            this.particles.burst(plat.x + plat.w * 0.5, plat.y - 8, 8, '#fbbf24', 150, 3.5, 240);
+            if (plat.mysteryReward === 'mushroom') {
+              this.powerUps.push({
+                id: `${plat.id}_mush`,
+                kind: 'mushroom',
+                x: plat.x + (plat.w - 24) * 0.5,
+                y: plat.y - 6,
+                w: 24,
+                h: 24,
+                vx: 84,
+                vy: 0,
+                active: true,
+                emergeTargetY: plat.y - 25,
+              });
+              this.particles.burst(plat.x + plat.w * 0.5, plat.y - 8, 10, '#34d399', 150, 3.5, 220);
+            } else {
+              SoundEngine.playCoin();
+              this.coinsCollected += 1;
+              this.score += 100;
+              this.addPopup(plat.x + plat.w * 0.5, plat.y - 16, '+100', '#fde047');
+              activeCoins.push({
+                id: `${plat.id}_pop`,
+                x: plat.x + plat.w * 0.5,
+                y: plat.y - 12,
+                origY: plat.y - 12,
+                collected: false,
+                phase: 0,
+                vy: -260,
+                popTimer: 0.42,
+              });
+              this.particles.burst(plat.x + plat.w * 0.5, plat.y - 8, 8, '#fbbf24', 150, 3.5, 240);
+            }
           } else if (plat.kind === 'mystery' && plat.used && this.vy < -40) {
             plat.bumpOffset = -4;
             SoundEngine.playBlockBump();
+          } else if (plat.kind === 'brick' && this.vy < -40) {
+            if (this.isSuper) {
+              plat.fallen = true;
+              plat.y = VIRTUAL_HEIGHT + 200;
+              this.score += 50;
+              SoundEngine.playBrickBreak();
+              this.addPopup(plat.x + plat.w * 0.5, plat.origY - 8, '+50', '#fb923c');
+              this.particles.burst(plat.x + plat.w * 0.5, plat.origY + plat.h * 0.5, 12, '#ea580c', 220, 4.5, 540);
+            } else {
+              plat.bumpOffset = -8;
+              SoundEngine.playBlockBump();
+            }
           }
           this.vy = Math.max(0, plat.vy);
         }
@@ -1237,8 +1378,29 @@ export class GameEngine {
       if (Math.hypot(this.px + PLAYER_W * 0.5 - coin.x, this.py + PLAYER_H * 0.5 - coin.y) < 22) {
         coin.collected = true;
         this.coinsCollected += 1;
+        this.score += 100;
         SoundEngine.playCoin();
+        this.addPopup(coin.x, coin.y - 10, '+100', '#fde047');
         this.particles.burst(coin.x, coin.y, 7, '#fbbf24', 130, 3, 180);
+      }
+    }
+
+    // Collect Power-Up Mushrooms
+    for (let i = this.powerUps.length - 1; i >= 0; i--) {
+      const item = this.powerUps[i];
+      if (!item.active) continue;
+      if (this.overlaps(this.px, this.py, PLAYER_W, PLAYER_H, item.x, item.y, item.w, item.h)) {
+        item.active = false;
+        this.powerUps.splice(i, 1);
+        this.isSuper = true;
+        this.score += 1000;
+        this.scaleX = 1.28;
+        this.scaleY = 1.28;
+        SoundEngine.playPowerUp();
+        this.addPopup(item.x + 12, item.y - 12, 'SUPER!', '#34d399');
+        this.particles.burst(item.x + 12, item.y + 12, 16, '#fbbf24', 200, 4, 200);
+        this.particles.burst(item.x + 12, item.y + 12, 10, '#ef4444', 180, 3.5, 180);
+        this.emitHud(true);
       }
     }
 
@@ -1258,14 +1420,16 @@ export class GameEngine {
         )
       ) {
         this.checkpointReached = true;
+        this.score += 500;
         SoundEngine.playCheckpoint();
+        this.addPopup(cp.x, cp.y - 54, '+500', '#34d399');
         this.particles.burst(cp.x, cp.y - 36, 14, '#34d399', 200, 3.8, 220);
         this.particles.burst(cp.x, cp.y - 44, 10, '#fbbf24', 180, 3.2, 200);
         this.emitHud(true);
       }
     }
 
-    // Patrol critters (stomp from above like Mario, or die on side hit)
+    // Patrol critters & Koopa-style Shells
     for (const c of activeCritters) {
       if (c.squashed) continue;
       const res = resolveCritterInteraction({
@@ -1281,18 +1445,49 @@ export class GameEngine {
         cw: c.w,
         ch: c.h,
       });
-      if (res === 'stomp') {
-        c.squashed = true;
-        c.squashTimer = 0.45;
-        this.vy = -445 * this.gravityDir;
-        this.grounded = false;
-        this.scaleX = 1.2;
-        this.scaleY = 0.8;
-        this.coinsCollected += 1;
-        SoundEngine.playStomp();
-        this.particles.burst(c.x + c.w * 0.5, c.y + 6, 10, '#fbbf24', 170, 3.5, 340);
-      } else if (res === 'hurt') {
-        this.triggerDeath();
+      const action = resolveShellHitAction(c.critterKind, c.shellState, res);
+      if (action === 'tuck') {
+        if (c.critterKind === 'shell') {
+          c.shellState = 'tucked';
+          c.vx = 0;
+          this.vy = -445 * this.gravityDir;
+          this.grounded = false;
+          this.score += 100;
+          SoundEngine.playStomp();
+          this.addPopup(c.x + c.w * 0.5, c.y - 8, '+100', '#34d399');
+          this.particles.burst(c.x + c.w * 0.5, c.y + 6, 8, '#34d399', 150, 3.2, 280);
+        } else {
+          c.squashed = true;
+          c.squashTimer = 0.45;
+          this.vy = -445 * this.gravityDir;
+          this.grounded = false;
+          this.scaleX = 1.2;
+          this.scaleY = 0.8;
+          this.coinsCollected += 1;
+          this.score += 100;
+          SoundEngine.playStomp();
+          this.addPopup(c.x + c.w * 0.5, c.y - 8, '+100', '#fde047');
+          this.particles.burst(c.x + c.w * 0.5, c.y + 6, 10, '#fbbf24', 170, 3.5, 340);
+        }
+      } else if (action === 'kick') {
+        const kickDir = this.px + PLAYER_W * 0.5 <= c.x + c.w * 0.5 ? 1 : -1;
+        c.shellState = 'sliding';
+        c.vx = kickDir * 245;
+        c.x += kickDir * 12;
+        this.shellKickSafeTimer = 0.22;
+        if (res === 'stomp') {
+          this.vy = -340 * this.gravityDir;
+          this.grounded = false;
+        }
+        this.score += 100;
+        SoundEngine.playShellKick();
+        this.addPopup(c.x + c.w * 0.5, c.y - 8, '+100', '#38bdf8');
+        this.particles.burst(c.x + c.w * 0.5, c.y + c.h * 0.5, 8, '#34d399', 150, 3, 240);
+      } else if (action === 'hurt') {
+        if (this.shellKickSafeTimer > 0 && c.critterKind === 'shell') {
+          continue;
+        }
+        this.handleNonPitHit();
         return;
       }
     }
@@ -1332,7 +1527,7 @@ export class GameEngine {
           hh = Math.max(4, activeH - 10);
         }
         if (this.overlaps(this.px + 4, this.py + 4, PLAYER_W - 8, PLAYER_H - 8, hx, hy, hw, hh)) {
-          this.triggerDeath();
+          this.handleNonPitHit();
           return;
         }
       }
@@ -1401,6 +1596,32 @@ export class GameEngine {
     );
     const smooth = 1 - Math.exp(-9 * dt);
     this.cameraX += (targetCam - this.cameraX) * smooth;
+  }
+
+  private handleNonPitHit(): void {
+    if (this.dead || this.damageInvulnTimer > 0) return;
+    if (this.isSuper) {
+      this.isSuper = false;
+      this.damageInvulnTimer = 1.6;
+      this.vy = -335 * this.gravityDir;
+      this.vx = -this.facing * 115;
+      this.grounded = false;
+      this.trauma = 0.42;
+      SoundEngine.playPowerDown();
+      this.addPopup(this.px + PLAYER_W * 0.5, this.py - 12, 'SHIELD HIT!', '#fb7185');
+      this.particles.burst(
+        this.px + PLAYER_W * 0.5,
+        this.py + PLAYER_H * 0.5,
+        12,
+        '#fb7185',
+        180,
+        3.5,
+        280
+      );
+      this.emitHud(true);
+      return;
+    }
+    this.triggerDeath();
   }
 
   private triggerDeath(): void {
@@ -1480,6 +1701,8 @@ export class GameEngine {
       dead: this.dead,
       deathAngle: this.deathAngle,
       scarfNodes: this.scarfNodes,
+      isSuper: this.isSuper,
+      invulnBlinking: this.damageInvulnTimer > 0,
     };
 
     this.renderer.render(
@@ -1501,14 +1724,25 @@ export class GameEngine {
         inBonusRoom: this.inBonusRoom,
         checkpointReached: this.checkpointReached,
         onEntryPipe: this.onEntryPipe !== null,
+        powerUps: this.powerUps,
+        popups: this.popups,
       }
     );
 
     this.ctx.restore();
   }
 
-  private emitHud(_force: boolean): void {
+  private emitHud(force: boolean): void {
     this.lastHudEmit = this.timeSec;
+    const totalCoins = this.getTotalStageCoins();
+    const skipHighlighted = this.stageDeaths >= 3;
+    const onEntryPipe = this.onEntryPipe !== null && !this.inBonusRoom;
+    const hudKey = `${this.gameState}|${this.stage.stageNumber}|${this.stageDeaths}|${this.totalDeaths}|${this.totalStars}|${this.coinsCollected}|${totalCoins}|${this.score}|${this.isSuper ? 1 : 0}|${this.trapRadarActive ? 1 : 0}|${skipHighlighted ? 1 : 0}|${this.inBonusRoom ? 1 : 0}|${onEntryPipe ? 1 : 0}|${this.checkpointReached ? 1 : 0}`;
+    if (!force && hudKey === this.lastHudKey) {
+      return;
+    }
+    this.lastHudKey = hudKey;
+
     const nextChapter =
       this.stage.chapterNumber < CHAPTERS.length
         ? getChapterConfig(this.stage.chapterNumber + 1)
@@ -1527,13 +1761,15 @@ export class GameEngine {
       totalDeaths: this.totalDeaths,
       totalStars: this.totalStars,
       coinsCollected: this.coinsCollected,
-      totalCoins: this.getTotalStageCoins(),
+      totalCoins,
+      score: this.score,
+      isSuper: this.isSuper,
       elapsedMs: Math.round(this.stageElapsedMs),
       trapRadarActive: this.trapRadarActive,
-      skipHighlighted: this.stageDeaths >= 3,
+      skipHighlighted,
       inBonusRoom: this.inBonusRoom,
       bonusRoomTitle: this.inBonusRoom && this.stage.bonusRoom ? this.stage.bonusRoom.title : null,
-      onEntryPipe: this.onEntryPipe !== null && !this.inBonusRoom,
+      onEntryPipe,
       checkpointReached: this.checkpointReached,
       nextChapterRequiredStars: nextChapter ? nextChapter.requiredStars : null,
       lastClearStats: null,
